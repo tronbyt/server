@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -22,4 +23,18 @@ func TestNibletURLCanBeDisabled(t *testing.T) {
 	cfg, err := LoadSettings()
 	require.NoError(t, err)
 	require.Empty(t, cfg.NibletCloudURL)
+}
+
+// Automatic app store updates are on unless turned off.
+func TestSystemAppsAutoRefreshDefaultsOn(t *testing.T) {
+	t.Setenv("SYSTEM_APPS_AUTO_REFRESH", "")
+	require.NoError(t, os.Unsetenv("SYSTEM_APPS_AUTO_REFRESH"))
+	cfg, err := LoadSettings()
+	require.NoError(t, err)
+	require.True(t, cfg.SystemAppsAutoRefresh)
+
+	t.Setenv("SYSTEM_APPS_AUTO_REFRESH", "false")
+	cfg, err = LoadSettings()
+	require.NoError(t, err)
+	require.False(t, cfg.SystemAppsAutoRefresh)
 }
