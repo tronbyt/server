@@ -385,12 +385,14 @@ func (s *Server) handleWebAuthnLoginFinish(w http.ResponseWriter, r *http.Reques
 
 	session.Values["username"] = cred.UserID
 	delete(session.Values, "webauthn_session")
+	redirectTo := consumePostLoginRedirect(session)
 	if err := s.saveSession(w, r, session); err != nil {
 		slog.Error("Failed to save session after WebAuthn login", "error", err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
 	}
 
+	w.Header().Set("X-Tronbyt-Redirect", redirectTo)
 	w.WriteHeader(http.StatusOK)
 }
 

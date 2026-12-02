@@ -242,11 +242,12 @@ func (s *Server) handleLoginGet(w http.ResponseWriter, r *http.Request) {
 				}
 				session.Values["username"] = user.Username
 				session.Options.MaxAge = 86400 * 30
+				redirectTo := consumePostLoginRedirect(session)
 				if err := s.saveSession(w, r, session); err != nil {
 					slog.Error("Failed to save session for auto-login", "error", err)
 				}
 				slog.Info("Auto-logged in single user from trusted network", "username", user.Username, "ip", s.getRealIP(r))
-				http.Redirect(w, r, "/", http.StatusSeeOther)
+				http.Redirect(w, r, redirectTo, http.StatusSeeOther)
 				return
 			}
 		}
@@ -318,6 +319,7 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 	} else {
 		session.Options.MaxAge = 0
 	}
+	redirectTo := consumePostLoginRedirect(session)
 
 	if err := s.saveSession(w, r, session); err != nil {
 		slog.Error("Failed to save session", "error", err)
@@ -325,7 +327,7 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, redirectTo, http.StatusSeeOther)
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -472,10 +474,11 @@ func (s *Server) handleRegisterPost(w http.ResponseWriter, r *http.Request) {
 	if count == 0 {
 		session, _ := s.Store.Get(r, "session-name")
 		session.Values["username"] = newUser.Username
+		redirectTo := consumePostLoginRedirect(session)
 		if err := s.saveSession(w, r, session); err != nil {
 			slog.Error("Failed to save session for auto-login", "error", err)
 		}
-		http.Redirect(w, r, "/", http.StatusSeeOther)
+		http.Redirect(w, r, redirectTo, http.StatusSeeOther)
 		return
 	}
 

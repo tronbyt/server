@@ -46,6 +46,22 @@ type ShowFullAnimationOption struct {
 	Name  string
 }
 
+const postLoginRedirectSessionKey = "post_login_redirect"
+
+func safeLocalRedirect(raw string) string {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.IsAbs() || parsed.Host != "" || !strings.HasPrefix(parsed.Path, "/") || strings.HasPrefix(raw, "//") {
+		return "/"
+	}
+	return parsed.RequestURI()
+}
+
+func consumePostLoginRedirect(session *sessions.Session) string {
+	redirectTo, _ := session.Values[postLoginRedirectSessionKey].(string)
+	delete(session.Values, postLoginRedirectSessionKey)
+	return safeLocalRedirect(redirectTo)
+}
+
 type DeviceTypeOption struct {
 	Value data.DeviceType
 	Label string
@@ -63,6 +79,21 @@ type DeviceTypeGroup struct {
 type DeviceSummary struct {
 	ID   string
 	Name string
+}
+
+// CommunityInstallDevice describes one device choice on the community app
+// install page, including the preview that matches its physical panel.
+type CommunityInstallDevice struct {
+	ID                    string
+	Name                  string
+	DisplayLabel          string
+	PreviewURL            string
+	PreviewWidth          int
+	DisplayWidth          int
+	DisplayHeight         int
+	Compatible            bool
+	Installed             bool
+	IncompatibilityReason string
 }
 
 // TemplateData is a struct to pass data to HTML templates.
@@ -175,6 +206,15 @@ type TemplateData struct {
 	ReadOnly                   bool   // Indicate if the view should be read-only
 	Partial                    string
 	SettingsSection            string
+	InstallAppSlug             string
+	InstallAppPublished        string
+	InstallAppUpdated          string
+	InstallDevices             []CommunityInstallDevice
+	InstallAppMissing          bool   // the app isn't in this server's app store (yet)
+	InstallAppNewer            bool   // the link says the app changed after this server's app store was updated
+	InstallAppOfficialRepo     bool   // the server uses the official tronbyt/apps app store
+	InstallAppAutoUpdates      bool   // the server updates its app store by itself every 12 hours
+	InstallAppViewerURL        string // the app's page in the App Viewer (from APPS_VIEWER_URL), or ""
 
 	// OIDC Support
 	OIDCEnabled          bool

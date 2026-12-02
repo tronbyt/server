@@ -1,0 +1,193 @@
+/* Add to Tronbyt page. Cards, headers and spacing come from settings-framework.css. */
+
+.settings-page {
+  margin-top: 16px;
+}
+
+.install-back-link,
+.install-chooser-card > p,
+.install-app-primary p,
+.install-notice p {
+  margin: 0;
+}
+
+.install-back-link a,
+.install-app-summary,
+.install-app-metadata dt,
+.install-store-note,
+.install-refresh-status,
+.install-device-details > span,
+.install-device-incompatible {
+  color: var(--muted-text);
+}
+
+.install-back-link a {
+  text-decoration: none;
+}
+
+.install-back-link a:hover {
+  text-decoration: underline;
+}
+
+/* App details: description on the left, author and dates on the right */
+.install-app-preview {
+  display: grid;
+  gap: 32px;
+  grid-template-columns: minmax(0, 2fr) minmax(180px, 1fr);
+}
+
+.install-app-primary {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+}
+
+.install-app-primary h2 {
+  font-size: 1.5rem;
+  margin: 0;
+}
+
+.install-app-description {
+  line-height: 1.5;
+  max-width: 60ch;
+}
+
+.install-app-metadata {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+}
+
+.install-app-metadata dt {
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.install-app-metadata dd {
+  margin: 3px 0 0;
+  white-space: pre-line;
+}
+
+.install-notice {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-color);
+  border-left: 4px solid var(--primary-color);
+  border-radius: 6px;
+  display: grid;
+  gap: 10px;
+  padding: 12px 16px;
+}
+
+.install-store-note {
+  font-size: 0.9rem;
+}
+
+/* Overrides the column layout style.css gives every form */
+.content form.install-device-grid,
+.content form.install-refresh-form {
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.content form.install-device-grid {
+  align-items: stretch;
+  gap: 16px;
+}
+
+/* One button per device: name, display size, then the app's preview at that size */
+.install-device-option {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  color: inherit;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  min-width: 190px;
+  max-width: min(100%, 240px);
+  padding: 18px;
+  position: relative;
+}
+
+.install-device-option:not(:disabled):hover,
+.install-device-option:not(:disabled):focus-visible {
+  border-color: var(--primary-color);
+}
+
+.install-device-option:disabled {
+  cursor: not-allowed;
+  opacity: 0.62;
+}
+
+.install-device-option.is-installed {
+  padding-top: 38px; /* room for the Installed badge */
+}
+
+.install-device-installed {
+  background: color-mix(in srgb, var(--surface-bg) 84%, #c58a0b 16%);
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 650;
+  padding: 3px 8px;
+  position: absolute;
+  right: 10px;
+  top: 10px;
+}
+
+.install-device-details {
+  display: grid;
+  gap: 4px;
+}
+
+.install-device-details > strong {
+  font-size: 1.15rem;
+}
+
+.install-device-details > span,
+.install-device-incompatible {
+  font-size: 0.85rem;
+}
+
+/* Width and aspect ratio are set per device in the template */
+.install-device-screen {
+  align-items: center;
+  background: #080808;
+  border: 1px solid #444;
+  border-radius: 8px;
+  display: flex;
+  justify-content: center;
+  margin-block: auto; /* keeps previews level across cards */
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.install-device-screen img {
+  height: 100%;
+  image-rendering: pixelated;
+  width: 100%;
+}
+
+.install-preview-unavailable {
+  color: #aaa;
+  font-size: 0.8rem;
+  padding: 12px;
+}
+
+@media (max-width: 720px) {
+  .install-app-preview {
+    gap: 20px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 480px) {
+  .install-device-option {
+    max-width: none;
+    padding: 14px;
+    width: 100%;
+  }
+}

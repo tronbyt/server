@@ -107,6 +107,7 @@ The server can be configured via environment variables or `.env` file:
 *   `MAX_USERS`: Maximum number of user accounts (default: `0` / unlimited).
 *   `SINGLE_USER_AUTO_LOGIN`: Skip login when only one user exists (default: `false`).
 *   `SYSTEM_APPS_REPO`: Git repository URL for system apps (default: `https://github.com/tronbyt/apps.git`). End the URL with `#branch-name` to use a branch other than the default.
+*   `APPS_VIEWER_URL`: Address of the App Viewer that works with this server (default: `https://apps.tronbyt.com/`). When someone adds this server in the App Viewer, the server sends them back there after they sign in, and the app install page (`/apps/<app>/install`) links back to it. It must use HTTPS, except for local addresses (localhost, private IP addresses, `.local`, `.home.arpa` and bare local hostnames).
 *   `SYSTEM_APPS_AUTO_REFRESH`: Initial default for refreshing the system apps repository every 12 hours (default: `true`). Administrators can change this under **Settings → Content and Firmware**; a saved web preference takes precedence on later starts.
 *   `CUSTOM_APPS_AUTO_REFRESH`: Automatically refresh every user's custom apps repository, every 12h (default: `false`).
 *   `BLOCK_CUSTOM_APPS`: Prevent non-admin users from uploading apps or configuring custom apps repositories (default: `false`). Admins are unaffected, and users can still remove a previously configured repository.

@@ -130,6 +130,14 @@ func (s *Server) RequireLogin(next http.HandlerFunc) http.HandlerFunc {
 		session, _ := s.Store.Get(r, "session-name")
 		username, ok := session.Values["username"].(string)
 		if !ok {
+			// Come back to the page that was asked for once signed in, so links
+			// into the server (bookmarks, shared app links) survive the login.
+			if r.Method == http.MethodGet {
+				session.Values[postLoginRedirectSessionKey] = safeLocalRedirect(r.URL.RequestURI())
+				if err := s.saveSession(w, r, session); err != nil {
+					slog.Error("Failed to save post-login redirect", "error", err)
+				}
+			}
 			http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
 			return
 		}

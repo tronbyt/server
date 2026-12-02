@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"maps"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -214,7 +215,268 @@ func (s *Server) handleAddAppPost(w http.ResponseWriter, r *http.Request) {
 	}
 
 	displayTime, _ := strconv.Atoi(displayTimeStr)
+	s.addAppToDevice(w, r, user, device, appName, appPath, notes, uinterval, displayTime)
+}
 
+// appUpdatedSinceStoreRefresh reports whether a link's "updated" time (Unix
+// seconds, from the App Viewer's catalogue) is newer than this server's copy
+// of the app store. It only decides whether to show a note, so a missing or
+// odd value just means no note.
+func (s *Server) appUpdatedSinceStoreRefresh(updated string) bool {
+	seconds, err := strconv.ParseInt(updated, 10, 64)
+	if err != nil || seconds <= 0 {
+		return false
+	}
+	s.systemAppsCacheMutex.RLock()
+	storeTime := s.systemAppsCommitTime
+	s.systemAppsCacheMutex.RUnlock()
+	return !storeTime.IsZero() && time.Unix(seconds, 0).After(storeTime)
+}
+
+func (s *Server) communityAppByFolder(folder string) *apps.AppMetadata {
+	if folder == "" || filepath.Base(folder) != folder || folder == "." {
+		return nil
+	}
+
+	for _, app := range s.ListSystemApps() {
+		if filepath.Base(app.Path) == folder {
+			matched := app
+			return &matched
+		}
+	}
+
+	return nil
+}
+
+func deviceOwnedByUser(user *data.User, id string) *data.Device {
+	for i := range user.Devices {
+		if user.Devices[i].ID == id {
+			return &user.Devices[i]
+		}
+	}
+
+	return nil
+}
+
+var appsViewerStatePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,128}$`)
+
+func isLocalNetworkHost(hostname string) bool {
+	hostname = strings.ToLower(strings.TrimSuffix(hostname, "."))
+	if hostname == "localhost" || strings.HasSuffix(hostname, ".localhost") ||
+		strings.HasSuffix(hostname, ".local") || strings.HasSuffix(hostname, ".home.arpa") ||
+		!strings.Contains(hostname, ".") {
+		return true
+	}
+
+	ip := net.ParseIP(hostname)
+	return ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast())
+}
+
+// appsViewerBaseURL is the configured APPS_VIEWER_URL, if it's a usable address.
+func (s *Server) appsViewerBaseURL() (*url.URL, error) {
+	viewer, err := url.Parse(s.Config.AppsViewerURL)
+	if err != nil || (viewer.Scheme != "http" && viewer.Scheme != "https") || viewer.Host == "" || viewer.User != nil {
+		return nil, fmt.Errorf("invalid APPS_VIEWER_URL")
+	}
+	if viewer.Scheme == "http" && !isLocalNetworkHost(viewer.Hostname()) {
+		return nil, fmt.Errorf("APPS_VIEWER_URL must use HTTPS for public hosts")
+	}
+	return viewer, nil
+}
+
+// appsViewerAppURL is the app's page in the App Viewer, or "" when no usable APPS_VIEWER_URL is set. It's built only
+// from the server's own setting, never from the request.
+func (s *Server) appsViewerAppURL(appSlug string) string {
+	viewer, err := s.appsViewerBaseURL()
+	if err != nil {
+		return ""
+	}
+	page := viewer.JoinPath("details", appSlug)
+	page.RawQuery = ""
+	page.Fragment = ""
+	return page.String()
+}
+
+func (s *Server) appsViewerCallbackURL(state string) (string, error) {
+	callback, err := s.appsViewerBaseURL()
+	if err != nil {
+		return "", err
+	}
+
+	query := callback.Query()
+	query.Set("tronbyt_connection", "confirmed")
+	query.Set("state", state)
+	callback.RawQuery = query.Encode()
+	callback.Fragment = ""
+	return callback.String(), nil
+}
+
+func (s *Server) handleAppsViewerConnection(w http.ResponseWriter, r *http.Request) {
+	state := r.URL.Query().Get("state")
+	if !appsViewerStatePattern.MatchString(state) {
+		http.Error(w, "Invalid connection request", http.StatusBadRequest)
+		return
+	}
+
+	callback, err := s.appsViewerCallbackURL(state)
+	if err != nil {
+		slog.Error("Invalid App Viewer callback configuration", "error", err)
+		http.Error(w, "App Viewer connection is not configured", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	http.Redirect(w, r, callback, http.StatusSeeOther)
+}
+
+func (s *Server) handleCommunityAppInstallGet(w http.ResponseWriter, r *http.Request) {
+	user := GetUser(r)
+	appSlug := r.PathValue("app")
+	if appSlug == "" || filepath.Base(appSlug) != appSlug || appSlug == "." || appSlug == ".." {
+		http.Error(w, "Invalid app name", http.StatusBadRequest)
+		return
+	}
+	officialStore := apps.UsesPublicAppsCatalog(s.Config.SystemAppsRepo)
+	autoUpdates := s.isSystemAppsAutoRefreshEnabled()
+
+	// Opening this page never changes anything: an app that isn't in this
+	// server's copy of the app store yet only gets a message, and admins a
+	// button to refresh the app store themselves. Other users are told when
+	// the app should arrive (within 12 hours with automatic updates on) or to
+	// ask their admin.
+	app := s.communityAppByFolder(appSlug)
+	if app == nil {
+		s.renderTemplate(w, r, "installapp", TemplateData{
+			User:                   user,
+			InstallAppSlug:         appSlug,
+			InstallAppMissing:      true,
+			InstallAppOfficialRepo: officialStore,
+			InstallAppAutoUpdates:  autoUpdates,
+			InstallAppViewerURL:    s.appsViewerAppURL(appSlug),
+		})
+		return
+	}
+	if app.Broken {
+		http.Error(w, "This community app is currently marked as broken", http.StatusConflict)
+		return
+	}
+
+	installDevices := s.communityInstallDevices(user.Devices, app)
+
+	s.renderTemplate(w, r, "installapp", TemplateData{
+		User:                   user,
+		Devices:                user.Devices,
+		AppMetadata:            app,
+		InstallAppSlug:         appSlug,
+		InstallAppPublished:    formatManifestDate(app.Published),
+		InstallAppUpdated:      formatManifestDate(app.Updated),
+		InstallDevices:         installDevices,
+		InstallAppNewer:        s.appUpdatedSinceStoreRefresh(r.URL.Query().Get("updated")),
+		InstallAppOfficialRepo: officialStore,
+		InstallAppAutoUpdates:  autoUpdates,
+		InstallAppViewerURL:    s.appsViewerAppURL(appSlug),
+	})
+}
+
+func (s *Server) communityInstallDevices(devices []data.Device, app *apps.AppMetadata) []CommunityInstallDevice {
+	choices := make([]CommunityInstallDevice, 0, len(devices))
+	for _, device := range devices {
+		displayWidth, displayHeight := device.Type.DisplaySize()
+		appForDevice := *app
+		appForDevice.IsInstalled = false
+		installedApps := []apps.AppMetadata{appForDevice}
+		s.markInstalledApps(&device, installedApps, nil)
+		choice := CommunityInstallDevice{
+			ID:            device.ID,
+			Name:          device.Name,
+			DisplayWidth:  displayWidth,
+			DisplayHeight: displayHeight,
+			PreviewWidth:  displayWidth * 2,
+			Compatible:    true,
+			Installed:     installedApps[0].IsInstalled,
+		}
+
+		switch {
+		case displayWidth == displayHeight:
+			choice.DisplayLabel = "Square"
+			if app.Supports64x64 {
+				if app.PreviewSquare != "" {
+					choice.PreviewURL = fmt.Sprintf("/preview/app/%s?display=square", url.PathEscape(app.ID))
+				}
+			} else {
+				choice.Compatible = false
+				choice.IncompatibilityReason = "This app is not compatible with Square displays."
+			}
+		case device.Type.Supports2x():
+			choice.DisplayLabel = "Wide / 2x"
+			if app.Preview != "" {
+				choice.PreviewURL = fmt.Sprintf("/preview/app/%s?display=wide", url.PathEscape(app.ID))
+			}
+		default:
+			choice.DisplayLabel = "Standard / 1x"
+			if app.Preview != "" {
+				choice.PreviewURL = fmt.Sprintf("/preview/app/%s?display=standard", url.PathEscape(app.ID))
+			}
+		}
+
+		choices = append(choices, choice)
+	}
+	return choices
+}
+
+func communityAppCompatibleWithDevice(app *apps.AppMetadata, device *data.Device) bool {
+	width, height := device.Type.DisplaySize()
+	return width != height || app.Supports64x64
+}
+
+func formatManifestDate(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return ""
+	}
+
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02", "2006-01-02 15:04"} {
+		parsed, err := time.Parse(layout, value)
+		if err == nil {
+			return parsed.Format("2 January 2006")
+		}
+	}
+
+	return value
+}
+
+func (s *Server) handleCommunityAppInstallPost(w http.ResponseWriter, r *http.Request) {
+	user := GetUser(r)
+	app := s.communityAppByFolder(r.PathValue("app"))
+	if app == nil {
+		http.Error(w, "Community app not found on this server", http.StatusNotFound)
+		return
+	}
+	if app.Broken {
+		http.Error(w, "This community app is currently marked as broken", http.StatusConflict)
+		return
+	}
+
+	device := deviceOwnedByUser(user, r.FormValue("device_id"))
+	if device == nil {
+		http.Error(w, "Device not found", http.StatusNotFound)
+		return
+	}
+	if !communityAppCompatibleWithDevice(app, device) {
+		http.Error(w, "This app is not compatible with the selected device", http.StatusConflict)
+		return
+	}
+
+	uinterval := app.RecommendedInterval
+	if uinterval <= 0 {
+		uinterval = 10
+	}
+
+	s.addAppToDevice(w, r, user, device, app.ID, app.Path, "", uinterval, 0)
+}
+
+func (s *Server) addAppToDevice(w http.ResponseWriter, r *http.Request, user *data.User, device *data.Device, appName, appPath, notes string, uinterval, displayTime int) {
 	var src *appSource
 	if !s.isExternalAppPath(appPath) {
 		var err error
@@ -390,6 +652,14 @@ func (s *Server) handleAppThumbnail(w http.ResponseWriter, r *http.Request) {
 	// preview wins over the 2x preview when the caller asks for one.
 	var file string
 	switch {
+	case r.URL.Query().Get("display") == "standard":
+		file = appMeta.Preview
+	case r.URL.Query().Get("display") == "square":
+		file = appMeta.PreviewSquare
+	case r.URL.Query().Get("display") == "wide" && appMeta.Supports2x && appMeta.Preview2x != "":
+		file = appMeta.Preview2x
+	case r.URL.Query().Get("display") == "wide":
+		file = appMeta.Preview
 	case r.URL.Query().Get("square") == "1" && appMeta.PreviewSquare != "":
 		file = appMeta.PreviewSquare
 	case appMeta.Supports2x && appMeta.Preview2x != "":
