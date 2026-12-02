@@ -38,7 +38,7 @@
         {{ if .User.IsAdmin }}
         {{ if .InstallAppAutoUpdates }}
         <p>{{ t .Localizer "Your server checks for new apps every 12 hours, or you can refresh the app store now." }}</p>
-        {{ else }}
+    {{ else }}
         <p>{{ t .Localizer "Automatic app store updates are off on this server, so new apps arrive only when you refresh the app store." }}</p>
         <p>
             {{ t .Localizer "To get new apps without refreshing by hand, turn on automatic updates in" }}
@@ -49,7 +49,7 @@
         <p>{{ t .Localizer "Your server checks for new apps every 12 hours, so it should be here within 12 hours. Come back to this page then, or ask your server's admin to refresh the app store now." }}</p>
         {{ else if .InstallAppAutoUpdates }}
         <p>{{ t .Localizer "Your server checks for new apps every 12 hours. Come back to this page later, or ask your server's admin to refresh the app store now." }}</p>
-        {{ else }}
+    {{ else }}
         <p>{{ t .Localizer "Ask your server's admin to refresh the app store (Settings → Content and Firmware), or to turn on automatic updates." }}</p>
         {{ end }}
         {{ if not .InstallAppOfficialRepo }}
@@ -74,19 +74,25 @@
                     {{ if .AppMetadata.Author }}
                     <div>
                         <dt>{{ t .Localizer "Author" }}</dt>
-                        <dd>{{ .AppMetadata.Author }}</dd>
+                        <dd>
+                            {{ .AppMetadata.Author }}
+                        </dd>
                     </div>
                     {{ end }}
                     {{ if .InstallAppPublished }}
                     <div>
                         <dt>{{ t .Localizer "Published" }}</dt>
-                        <dd><time datetime="{{ .AppMetadata.Published }}">{{ .InstallAppPublished }}</time></dd>
+                        <dd>
+                            <time datetime="{{ .AppMetadata.Published }}">{{ .InstallAppPublished }}</time>
+                        </dd>
                     </div>
                     {{ end }}
                     {{ if .InstallAppUpdated }}
                     <div>
                         <dt>{{ t .Localizer "Last updated" }}</dt>
-                        <dd><time datetime="{{ .AppMetadata.Updated }}">{{ .InstallAppUpdated }}</time></dd>
+                        <dd>
+                            <time datetime="{{ .AppMetadata.Updated }}">{{ .InstallAppUpdated }}</time>
+                        </dd>
                     </div>
                     {{ end }}
                 </dl>
@@ -98,7 +104,7 @@
             <p>{{ t .Localizer "A newer version of this app was published after your server's app store was last refreshed. You can install it now (it updates at the next refresh) or refresh first." }}</p>
             {{ else if .InstallAppAutoUpdates }}
             <p>{{ t .Localizer "A newer version of this app was published after your server's app store was last refreshed. You can install it now: your server checks for updates every 12 hours, and the app will update then." }}</p>
-            {{ else }}
+        {{ else }}
             <p>{{ t .Localizer "A newer version of this app was published after your server's app store was last refreshed. You can install it now: it will update when your server's admin next refreshes the app store." }}</p>
             {{ end }}
             {{ template "refresh_app_store" . }}
@@ -133,31 +139,31 @@
                              aspect-ratio: {{ .DisplayWidth }} / {{ .DisplayHeight }}">
                     {{ if .PreviewURL }}
                     <img src="{{ .PreviewURL }}"
-                         alt="{{ t $.Localizer "{{.App}} preview on {{.Device}}" (dict "App" $.AppMetadata.Name "Device" .Name) }}">
-                {{ else }}
-                    <span class="install-preview-unavailable">
-                    {{ if .Compatible }}{{ t $.Localizer "Preview unavailable" }}{{ else }}{{ t $.Localizer "Incompatible" }}{{ end }}
+                        alt="{{ t $.Localizer "{{.App}} preview on {{.Device}}" (dict "App" $.AppMetadata.Name "Device" .Name) }}">
+                    {{ else }}
+                        <span class="install-preview-unavailable">
+                        {{ if .Compatible }}{{ t $.Localizer "Preview unavailable" }}{{ else }}{{ t $.Localizer "Incompatible" }}{{ end }}
+                        </span>
+                        {{ end }}
                     </span>
+                    {{ if not .Compatible }}
+                    <span class="install-device-incompatible">{{ t $.Localizer .IncompatibilityReason }}</span>
                     {{ end }}
-                </span>
-                {{ if not .Compatible }}
-                <span class="install-device-incompatible">{{ t $.Localizer .IncompatibilityReason }}</span>
+                </button>
                 {{ end }}
-            </button>
+            </form>
+        {{ else }}
+            <p>{{ t .Localizer "You need to set up a Tronbyt device before adding an app." }}</p>
+            <div class="settings-actions">
+                <a href="/devices/create" class="w3-button w3-green">
+                    <i class="fa-solid fa-circle-plus" aria-hidden="true"></i> {{ t .Localizer "Create Device" }}
+                </a>
+            </div>
             {{ end }}
-        </form>
-    {{ else }}
-        <p>{{ t .Localizer "You need to set up a Tronbyt device before adding an app." }}</p>
-        <div class="settings-actions">
-            <a href="/devices/create" class="w3-button w3-green">
-                <i class="fa-solid fa-circle-plus" aria-hidden="true"></i> {{ t .Localizer "Create Device" }}
-            </a>
-        </div>
+        </section>
         {{ end }}
-    </section>
-    {{ end }}
-</div>
-<script>
+    </div>
+    <script>
     // Refreshing is a deliberate click: the page itself never asks the server
     // to update. After a refresh, reload to show the app if it has arrived.
     document.querySelectorAll('.install-refresh-form').forEach(form => {
@@ -180,5 +186,5 @@
                 });
         });
     });
-</script>
-{{ end }}
+    </script>
+    {{ end }}

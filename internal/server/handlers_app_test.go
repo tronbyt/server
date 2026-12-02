@@ -183,8 +183,9 @@ func TestHandleCommunityAppInstallGetLinksBackToAppViewer(t *testing.T) {
 	body := render("https://viewer.example/apps/")
 	assert.Contains(t, body, `href="https://viewer.example/apps/details/solarbeams"`)
 	assert.Contains(t, body, "Back to App Viewer")
-	assert.Contains(t, body, "<dd>brombomb</dd>")
-	assert.Contains(t, body, `<dd><time datetime="2025-01-20">20 January 2025</time></dd>`)
+	// Values may sit on their own lines in the markup; the page doesn't show that whitespace
+	assert.Regexp(t, `<dd>\s*brombomb\s*</dd>`, body)
+	assert.Regexp(t, `<dd>\s*<time datetime="2025-01-20">20 January 2025</time>\s*</dd>`, body)
 
 	for _, viewerURL := range []string{"", "not a url", "http://viewer.example/apps/", "javascript:alert(1)"} {
 		assert.NotContains(t, render(viewerURL), "Back to App Viewer", viewerURL)
