@@ -2702,8 +2702,8 @@
   "Refresh app store": {
     "other": "App-Store aktualisieren"
   },
-  "Refresh failed. Try again, or check the server logs.": {
-    "other": "Aktualisierung fehlgeschlagen. Versuchen Sie es erneut oder prüfen Sie die Server-Logs."
+  "Refresh failed or didn't finish. Reload this page to check, or check the server logs.": {
+    "other": "Aktualisierung fehlgeschlagen oder nicht abgeschlossen. Laden Sie diese Seite neu, um es zu prüfen, oder sehen Sie in den Server-Logs nach."
   },
   "Author": {
     "other": "Autor"

@@ -260,16 +260,17 @@ func deviceOwnedByUser(user *data.User, id string) *data.Device {
 
 var appsViewerStatePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,128}$`)
 
+// isLocalNetworkHost reports whether a host is on the local network: a loopback, private or link-local IP address, or
+// a local name (localhost, .local, .home.arpa, or a single word). IP addresses are checked first, as a public IPv6
+// address has no dots either.
 func isLocalNetworkHost(hostname string) bool {
 	hostname = strings.ToLower(strings.TrimSuffix(hostname, "."))
-	if hostname == "localhost" || strings.HasSuffix(hostname, ".localhost") ||
-		strings.HasSuffix(hostname, ".local") || strings.HasSuffix(hostname, ".home.arpa") ||
-		!strings.Contains(hostname, ".") {
-		return true
+	if ip := net.ParseIP(hostname); ip != nil {
+		return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
 	}
-
-	ip := net.ParseIP(hostname)
-	return ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast())
+	return hostname == "localhost" || strings.HasSuffix(hostname, ".localhost") ||
+		strings.HasSuffix(hostname, ".local") || strings.HasSuffix(hostname, ".home.arpa") ||
+		!strings.Contains(hostname, ".")
 }
 
 // appsViewerBaseURL is the configured APPS_VIEWER_URL, if it's a usable address.

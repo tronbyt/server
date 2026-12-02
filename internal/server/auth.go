@@ -492,7 +492,7 @@ func (s *Server) handleEditUserGet(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSettingsAccountGet(w http.ResponseWriter, r *http.Request) {
 	user, ok := s.loadSettingsUser(r)
 	if !ok {
-		http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
+		s.redirectToLogin(w, r)
 		return
 	}
 
@@ -505,7 +505,7 @@ func (s *Server) handleSettingsAccountGet(w http.ResponseWriter, r *http.Request
 func (s *Server) handleSettingsContentGet(w http.ResponseWriter, r *http.Request) {
 	user, ok := s.loadSettingsUser(r)
 	if !ok {
-		http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
+		s.redirectToLogin(w, r)
 		return
 	}
 

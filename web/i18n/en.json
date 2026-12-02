@@ -2705,8 +2705,8 @@
   "Refresh app store": {
     "other": "Refresh app store"
   },
-  "Refresh failed. Try again, or check the server logs.": {
-    "other": "Refresh failed. Try again, or check the server logs."
+  "Refresh failed or didn't finish. Reload this page to check, or check the server logs.": {
+    "other": "Refresh failed or didn't finish. Reload this page to check, or check the server logs."
   },
   "Author": {
     "other": "Author"

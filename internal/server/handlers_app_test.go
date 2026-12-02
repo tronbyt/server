@@ -357,6 +357,7 @@ func TestAppsViewerCallbackRequiresHTTPSForPublicHosts(t *testing.T) {
 		"http://192.168.1.20:8888/app-viewer/",
 		"http://[::1]:8888/app-viewer/",
 		"http://[fd00::20]:8888/app-viewer/",
+		"http://[fe80::1]:8888/app-viewer/",
 	} {
 		t.Run("allows "+callback, func(t *testing.T) {
 			s.Config.AppsViewerURL = callback
@@ -370,6 +371,8 @@ func TestAppsViewerCallbackRequiresHTTPSForPublicHosts(t *testing.T) {
 		"http://viewer.example/app-viewer/",
 		"http://8.8.8.8/app-viewer/",
 		"http://172.32.0.1/app-viewer/",
+		// A public IPv6 address has no dots, but it isn't a local name
+		"http://[2001:4860:4860::8888]/app-viewer/",
 	} {
 		t.Run("rejects "+callback, func(t *testing.T) {
 			s.Config.AppsViewerURL = callback
@@ -423,6 +426,43 @@ func TestAppsViewerConnectionResumesAfterPasswordLogin(t *testing.T) {
 	require.NoError(t, response.Body.Close())
 	require.Equal(t, http.StatusSeeOther, response.StatusCode)
 	assert.Equal(t, "https://viewer.example/apps/?state=0123456789abcdef&tronbyt_connection=confirmed", response.Header.Get("Location"))
+}
+
+// The settings pages check the sign-in themselves rather than through RequireLogin; they return there after sign-in too.
+func TestSettingsPagesResumeAfterPasswordLogin(t *testing.T) {
+	s := newTestServer(t)
+	passwordHash, err := auth.HashPassword("correct horse battery staple")
+	require.NoError(t, err)
+	require.NoError(t, s.DB.Create(&data.User{Username: "testuser", Password: passwordHash}).Error)
+
+	testServer := httptest.NewServer(s)
+	t.Cleanup(testServer.Close)
+
+	for _, page := range []string{"/settings/account", "/settings/content", "/settings/debug"} {
+		t.Run(page, func(t *testing.T) {
+			jar, err := cookiejar.New(nil)
+			require.NoError(t, err)
+			client := &http.Client{
+				Jar: jar,
+				CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+					return http.ErrUseLastResponse
+				},
+			}
+
+			response, err := client.Get(testServer.URL + page)
+			require.NoError(t, err)
+			require.NoError(t, response.Body.Close())
+			require.Equal(t, http.StatusSeeOther, response.StatusCode)
+			assert.Equal(t, "/auth/login", response.Header.Get("Location"))
+
+			form := url.Values{"username": {"testuser"}, "password": {"correct horse battery staple"}}
+			response, err = client.PostForm(testServer.URL+"/auth/login", form)
+			require.NoError(t, err)
+			require.NoError(t, response.Body.Close())
+			require.Equal(t, http.StatusSeeOther, response.StatusCode)
+			assert.Equal(t, page, response.Header.Get("Location"))
+		})
+	}
 }
 
 func TestHandleCommunityAppInstallPost(t *testing.T) {

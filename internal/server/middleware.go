@@ -125,20 +125,25 @@ func (s *Server) RequireCustomAppsAllowed(next http.HandlerFunc) http.HandlerFun
 }
 
 // RequireLogin authenticates Web UI requests via session cookie.
+// redirectToLogin sends a signed-out visitor to the login page. For a GET, it first remembers the page that was asked
+// for, so they come back to it once signed in and links into the server (bookmarks, shared app links) survive the login.
+func (s *Server) redirectToLogin(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		session, _ := s.Store.Get(r, "session-name")
+		session.Values[postLoginRedirectSessionKey] = safeLocalRedirect(r.URL.RequestURI())
+		if err := s.saveSession(w, r, session); err != nil {
+			slog.Error("Failed to save post-login redirect", "error", err)
+		}
+	}
+	http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
+}
+
 func (s *Server) RequireLogin(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		session, _ := s.Store.Get(r, "session-name")
 		username, ok := session.Values["username"].(string)
 		if !ok {
-			// Come back to the page that was asked for once signed in, so links
-			// into the server (bookmarks, shared app links) survive the login.
-			if r.Method == http.MethodGet {
-				session.Values[postLoginRedirectSessionKey] = safeLocalRedirect(r.URL.RequestURI())
-				if err := s.saveSession(w, r, session); err != nil {
-					slog.Error("Failed to save post-login redirect", "error", err)
-				}
-			}
-			http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
+			s.redirectToLogin(w, r)
 			return
 		}
 

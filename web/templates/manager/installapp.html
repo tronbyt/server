@@ -12,7 +12,7 @@
       action="/refresh_system_repo"
       class="install-refresh-form"
       data-refreshing="{{ t .Localizer "Refreshing..." }}"
-      data-failed="{{ t .Localizer "Refresh failed. Try again, or check the server logs." }}">
+      data-failed="{{ t .Localizer "Refresh failed or didn't finish. Reload this page to check, or check the server logs." }}">
     <button type="submit" class="w3-button w3-blue">
         <i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i> {{ t .Localizer "Refresh app store" }}
     </button>
