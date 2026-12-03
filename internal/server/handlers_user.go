@@ -126,7 +126,7 @@ func (s *Server) handleAdminIndex(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSettingsDebugGet(w http.ResponseWriter, r *http.Request) {
 	user, ok := s.loadSettingsUser(r)
 	if !ok {
-		http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
+		s.redirectToLogin(w, r)
 		return
 	}
 

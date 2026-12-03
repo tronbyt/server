@@ -103,7 +103,7 @@
             });
 
             if (finishResp.ok) {
-                window.location.href = '/';
+                window.location.href = finishResp.headers.get('X-Tronbyt-Redirect') || '/';
             } else {
                 alert("Login failed");
             }

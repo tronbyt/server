@@ -133,6 +133,12 @@ func TestDetectedAccessURLNonLoopback(t *testing.T) {
 	}
 }
 
+func TestSafeLocalRedirect(t *testing.T) {
+	assert.Equal(t, "/integrations/apps-viewer/connect?state=0123456789abcdef", safeLocalRedirect("/integrations/apps-viewer/connect?state=0123456789abcdef"))
+	assert.Equal(t, "/", safeLocalRedirect("https://attacker.example/"))
+	assert.Equal(t, "/", safeLocalRedirect("//attacker.example/"))
+}
+
 // The picker is built from a hand-maintained list, so a device type added later
 // can silently never appear in it. Every type the server knows must be offered
 // exactly once, and grouped under the panel size it actually drives.

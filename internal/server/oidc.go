@@ -579,13 +579,14 @@ func (s *Server) handleOIDCSuccess(w http.ResponseWriter, r *http.Request, user 
 	session, _ := s.Store.Get(r, "session-name")
 	session.Values["username"] = user.Username
 	session.Options.MaxAge = 86400 * 30
+	redirectTo := consumePostLoginRedirect(session)
 	if err := s.saveSession(w, r, session); err != nil {
 		slog.Error("Failed to save session", "error", err)
 		http.Error(w, "Internal error", http.StatusInternalServerError)
 		return
 	}
 
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, redirectTo, http.StatusSeeOther)
 }
 
 // checkAndUpdateAdminStatus checks OIDC groups and updates user admin status.

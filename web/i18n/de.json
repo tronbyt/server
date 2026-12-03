@@ -2659,5 +2659,104 @@
   },
   "Many apps cache the data they fetch from the web for a set time (TTL) chosen by the app's author. Until that cache expires, each re-render might show the same data, even at 0.": {
     "other": "Viele Apps speichern die aus dem Web abgerufenen Daten für eine vom App-Autor festgelegte Zeit (TTL) zwischen. Bis dieser Cache abläuft, zeigt jedes erneute Rendern möglicherweise dieselben Daten, auch bei 0."
+  },
+  "Add to Tronbyt": {
+    "other": "Zu Tronbyt hinzufügen"
+  },
+  "Back to App Viewer": {
+    "other": "Zurück zum App Viewer"
+  },
+  "This app isn't on your server yet": {
+    "other": "Diese App ist noch nicht auf Ihrem Server"
+  },
+  "Your server's copy of the app store doesn't have an app called": {
+    "other": "Die Kopie des App-Stores auf Ihrem Server enthält keine App namens"
+  },
+  "Your server checks for new apps every 12 hours, or you can refresh the app store now.": {
+    "other": "Ihr Server sucht alle 12 Stunden nach neuen Apps, oder Sie aktualisieren den App-Store jetzt."
+  },
+  "Automatic app store updates are off on this server, so new apps arrive only when you refresh the app store.": {
+    "other": "Automatische App-Store-Updates sind auf diesem Server deaktiviert, daher kommen neue Apps nur an, wenn Sie den App-Store aktualisieren."
+  },
+  "To get new apps without refreshing by hand, turn on automatic updates in": {
+    "other": "Um neue Apps ohne manuelles Aktualisieren zu erhalten, aktivieren Sie automatische Updates unter"
+  },
+  "Settings → Content and Firmware": {
+    "other": "Systemeinstellungen → Inhalt und Firmware"
+  },
+  "Your server checks for new apps every 12 hours, so it should be here within 12 hours. Come back to this page then, or ask your server's admin to refresh the app store now.": {
+    "other": "Ihr Server sucht alle 12 Stunden nach neuen Apps, daher sollte sie innerhalb von 12 Stunden hier sein. Kommen Sie dann auf diese Seite zurück oder bitten Sie den Administrator Ihres Servers, den App-Store jetzt zu aktualisieren."
+  },
+  "Your server checks for new apps every 12 hours. Come back to this page later, or ask your server's admin to refresh the app store now.": {
+    "other": "Ihr Server sucht alle 12 Stunden nach neuen Apps. Kommen Sie später auf diese Seite zurück oder bitten Sie den Administrator Ihres Servers, den App-Store jetzt zu aktualisieren."
+  },
+  "Ask your server's admin to refresh the app store (Settings → Content and Firmware), or to turn on automatic updates.": {
+    "other": "Bitten Sie den Administrator Ihres Servers, den App-Store zu aktualisieren (Systemeinstellungen → Inhalt und Firmware) oder automatische Updates zu aktivieren."
+  },
+  "This server uses its own app store rather than the official Tronbyt one, so the app may not be in it.": {
+    "other": "Dieser Server verwendet einen eigenen App-Store statt des offiziellen Tronbyt-App-Stores, daher ist die App dort möglicherweise nicht vorhanden."
+  },
+  "This server uses its own app store rather than the official Tronbyt one, so this app may differ from the one you saw.": {
+    "other": "Dieser Server verwendet einen eigenen App-Store statt des offiziellen Tronbyt-App-Stores, daher kann sich diese App von der unterscheiden, die Sie gesehen haben."
+  },
+  "Refresh app store": {
+    "other": "App-Store aktualisieren"
+  },
+  "Refresh failed or didn't finish. Reload this page to check, or check the server logs.": {
+    "other": "Aktualisierung fehlgeschlagen oder nicht abgeschlossen. Laden Sie diese Seite neu, um es zu prüfen, oder sehen Sie in den Server-Logs nach."
+  },
+  "Author": {
+    "other": "Autor"
+  },
+  "Published": {
+    "other": "Veröffentlicht"
+  },
+  "Last updated": {
+    "other": "Zuletzt aktualisiert"
+  },
+  "A newer version of this app was published after your server's app store was last refreshed. You can install it now (it updates at the next refresh) or refresh first.": {
+    "other": "Nach der letzten Aktualisierung des App-Stores auf Ihrem Server wurde eine neuere Version dieser App veröffentlicht. Sie können sie jetzt installieren (sie wird bei der nächsten Aktualisierung aktualisiert) oder zuerst aktualisieren."
+  },
+  "A newer version of this app was published after your server's app store was last refreshed. You can install it now: your server checks for updates every 12 hours, and the app will update then.": {
+    "other": "Nach der letzten Aktualisierung des App-Stores auf Ihrem Server wurde eine neuere Version dieser App veröffentlicht. Sie können sie jetzt installieren: Ihr Server sucht alle 12 Stunden nach Updates, und die App wird dann aktualisiert."
+  },
+  "A newer version of this app was published after your server's app store was last refreshed. You can install it now: it will update when your server's admin next refreshes the app store.": {
+    "other": "Nach der letzten Aktualisierung des App-Stores auf Ihrem Server wurde eine neuere Version dieser App veröffentlicht. Sie können sie jetzt installieren: Sie wird aktualisiert, wenn der Administrator Ihres Servers den App-Store das nächste Mal aktualisiert."
+  },
+  "Add to which device?": {
+    "other": "Zu welchem Gerät hinzufügen?"
+  },
+  "Choose the device where you want to install this app.": {
+    "other": "Wählen Sie das Gerät, auf dem Sie diese App installieren möchten."
+  },
+  "Add to {{.Name}}": {
+    "other": "Zu {{.Name}} hinzufügen"
+  },
+  "{{.App}} preview on {{.Device}}": {
+    "other": "Vorschau von {{.App}} auf {{.Device}}"
+  },
+  "Preview unavailable": {
+    "other": "Vorschau nicht verfügbar"
+  },
+  "Incompatible": {
+    "other": "Nicht kompatibel"
+  },
+  "Square": {
+    "other": "Quadratisch"
+  },
+  "Wide / 2x": {
+    "other": "Breit / 2x"
+  },
+  "Standard / 1x": {
+    "other": "Standard / 1x"
+  },
+  "This app is not compatible with Square displays.": {
+    "other": "Diese App ist nicht mit quadratischen Displays kompatibel."
+  },
+  "You need to set up a Tronbyt device before adding an app.": {
+    "other": "Sie müssen ein Tronbyt-Gerät einrichten, bevor Sie eine App hinzufügen können."
+  },
+  "Create Device": {
+    "other": "Gerät anlegen"
   }
 }

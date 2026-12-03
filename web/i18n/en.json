@@ -2662,5 +2662,104 @@
   },
   "Many apps cache the data they fetch from the web for a set time (TTL) chosen by the app's author. Until that cache expires, each re-render might show the same data, even at 0.": {
     "other": "Many apps cache the data they fetch from the web for a set time (TTL) chosen by the app's author. Until that cache expires, each re-render might show the same data, even at 0."
+  },
+  "Add to Tronbyt": {
+    "other": "Add to Tronbyt"
+  },
+  "Back to App Viewer": {
+    "other": "Back to App Viewer"
+  },
+  "This app isn't on your server yet": {
+    "other": "This app isn't on your server yet"
+  },
+  "Your server's copy of the app store doesn't have an app called": {
+    "other": "Your server's copy of the app store doesn't have an app called"
+  },
+  "Your server checks for new apps every 12 hours, or you can refresh the app store now.": {
+    "other": "Your server checks for new apps every 12 hours, or you can refresh the app store now."
+  },
+  "Automatic app store updates are off on this server, so new apps arrive only when you refresh the app store.": {
+    "other": "Automatic app store updates are off on this server, so new apps arrive only when you refresh the app store."
+  },
+  "To get new apps without refreshing by hand, turn on automatic updates in": {
+    "other": "To get new apps without refreshing by hand, turn on automatic updates in"
+  },
+  "Settings → Content and Firmware": {
+    "other": "Settings → Content and Firmware"
+  },
+  "Your server checks for new apps every 12 hours, so it should be here within 12 hours. Come back to this page then, or ask your server's admin to refresh the app store now.": {
+    "other": "Your server checks for new apps every 12 hours, so it should be here within 12 hours. Come back to this page then, or ask your server's admin to refresh the app store now."
+  },
+  "Your server checks for new apps every 12 hours. Come back to this page later, or ask your server's admin to refresh the app store now.": {
+    "other": "Your server checks for new apps every 12 hours. Come back to this page later, or ask your server's admin to refresh the app store now."
+  },
+  "Ask your server's admin to refresh the app store (Settings → Content and Firmware), or to turn on automatic updates.": {
+    "other": "Ask your server's admin to refresh the app store (Settings → Content and Firmware), or to turn on automatic updates."
+  },
+  "This server uses its own app store rather than the official Tronbyt one, so the app may not be in it.": {
+    "other": "This server uses its own app store rather than the official Tronbyt one, so the app may not be in it."
+  },
+  "This server uses its own app store rather than the official Tronbyt one, so this app may differ from the one you saw.": {
+    "other": "This server uses its own app store rather than the official Tronbyt one, so this app may differ from the one you saw."
+  },
+  "Refresh app store": {
+    "other": "Refresh app store"
+  },
+  "Refresh failed or didn't finish. Reload this page to check, or check the server logs.": {
+    "other": "Refresh failed or didn't finish. Reload this page to check, or check the server logs."
+  },
+  "Author": {
+    "other": "Author"
+  },
+  "Published": {
+    "other": "Published"
+  },
+  "Last updated": {
+    "other": "Last updated"
+  },
+  "A newer version of this app was published after your server's app store was last refreshed. You can install it now (it updates at the next refresh) or refresh first.": {
+    "other": "A newer version of this app was published after your server's app store was last refreshed. You can install it now (it updates at the next refresh) or refresh first."
+  },
+  "A newer version of this app was published after your server's app store was last refreshed. You can install it now: your server checks for updates every 12 hours, and the app will update then.": {
+    "other": "A newer version of this app was published after your server's app store was last refreshed. You can install it now: your server checks for updates every 12 hours, and the app will update then."
+  },
+  "A newer version of this app was published after your server's app store was last refreshed. You can install it now: it will update when your server's admin next refreshes the app store.": {
+    "other": "A newer version of this app was published after your server's app store was last refreshed. You can install it now: it will update when your server's admin next refreshes the app store."
+  },
+  "Add to which device?": {
+    "other": "Add to which device?"
+  },
+  "Choose the device where you want to install this app.": {
+    "other": "Choose the device where you want to install this app."
+  },
+  "Add to {{.Name}}": {
+    "other": "Add to {{.Name}}"
+  },
+  "{{.App}} preview on {{.Device}}": {
+    "other": "{{.App}} preview on {{.Device}}"
+  },
+  "Preview unavailable": {
+    "other": "Preview unavailable"
+  },
+  "Incompatible": {
+    "other": "Incompatible"
+  },
+  "Square": {
+    "other": "Square"
+  },
+  "Wide / 2x": {
+    "other": "Wide / 2x"
+  },
+  "Standard / 1x": {
+    "other": "Standard / 1x"
+  },
+  "This app is not compatible with Square displays.": {
+    "other": "This app is not compatible with Square displays."
+  },
+  "You need to set up a Tronbyt device before adding an app.": {
+    "other": "You need to set up a Tronbyt device before adding an app."
+  },
+  "Create Device": {
+    "other": "Create Device"
   }
 }
