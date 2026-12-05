@@ -967,3 +967,35 @@ func TestHandleUpdateDeviceGet_BackLink(t *testing.T) {
 	assert.Contains(t, body, `class="settings-back" href="/#device-card-kitchen-display"`)
 	assert.Contains(t, body, "Back to devices")
 }
+
+func TestHandleUpdateDeviceGet_URLFieldsReadonly(t *testing.T) {
+	s := newTestServer(t)
+	ctx := context.Background()
+
+	user := data.User{Username: "testuser"}
+	require.NoError(t, gorm.G[data.User](s.DB).Create(ctx, &user))
+	device := data.Device{
+		ID:       "kitchen-display",
+		Username: "testuser",
+		Name:     "Kitchen",
+		ImgURL:   "http://example.test/kitchen-display/next",
+		WsURL:    "ws://example.test/kitchen-display/ws",
+	}
+	require.NoError(t, gorm.G[data.Device](s.DB).Create(ctx, &device))
+
+	req := httptest.NewRequest(http.MethodGet, "/devices/"+device.ID+"/update", nil)
+	req = req.WithContext(context.WithValue(req.Context(), userContextKey, &user))
+	req = req.WithContext(context.WithValue(req.Context(), deviceContextKey, &device))
+	rr := httptest.NewRecorder()
+	s.handleUpdateDeviceGet(rr, req)
+	require.Equal(t, http.StatusOK, rr.Code)
+
+	body := rr.Body.String()
+	ws := strings.Index(body, `id="ws_url"`)
+	img := strings.Index(body, `id="img_url"`)
+	require.NotEqual(t, -1, ws)
+	require.NotEqual(t, -1, img)
+	assert.Less(t, ws, img, "WebSocket URL should come before Image URL")
+	assert.Regexp(t, `(?s)<input name="ws_url"[^>]*readonly`, body)
+	assert.Regexp(t, `(?s)<input name="img_url"[^>]*readonly`, body)
+}

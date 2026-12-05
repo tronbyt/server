@@ -285,18 +285,18 @@
                 {{ end }}
                 <div class="settings-field-row">
                     <div class="settings-field-label">
-                        <label for="img_url">{{ t .Localizer "Image URL" }}</label>
+                        <label for="ws_url">{{ t .Localizer "WebSocket URL" }}</label>
                     </div>
                     <div class="settings-field-control">
                         <div class="settings-inline-group">
-                            <input name="img_url"
-                                   id="img_url"
-                                   value="{{ .Device.ImgURL }}"
-                                   oninput="updateExampleCommands()"
+                            <input name="ws_url"
+                                   id="ws_url"
+                                   value="{{ .Device.WsURL }}"
+                                   readonly
                                    class="settings-input settings-input-wide">
                             <button type="button"
                                     class="w3-button w3-gray"
-                                    onclick="resetImgUrl()"
+                                    onclick="resetWsUrl()"
                                     title="{{ t .Localizer "Reset to default" }}">
                                 <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> {{ t .Localizer "Reset" }}
                             </button>
@@ -305,17 +305,18 @@
                 </div>
                 <div class="settings-field-row">
                     <div class="settings-field-label">
-                        <label for="ws_url">{{ t .Localizer "WebSocket URL" }}</label>
+                        <label for="img_url">{{ t .Localizer "Image URL" }}</label>
                     </div>
                     <div class="settings-field-control">
                         <div class="settings-inline-group">
-                            <input name="ws_url"
-                                   id="ws_url"
-                                   value="{{ .Device.WsURL }}"
+                            <input name="img_url"
+                                   id="img_url"
+                                   value="{{ .Device.ImgURL }}"
+                                   readonly
                                    class="settings-input settings-input-wide">
                             <button type="button"
                                     class="w3-button w3-gray"
-                                    onclick="resetWsUrl()"
+                                    onclick="resetImgUrl()"
                                     title="{{ t .Localizer "Reset to default" }}">
                                 <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> {{ t .Localizer "Reset" }}
                             </button>

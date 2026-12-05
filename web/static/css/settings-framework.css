@@ -303,6 +303,11 @@
   padding: 0.7rem 0.85rem;
 }
 
+.settings-input[readonly] {
+  background: var(--surface-subtle);
+  cursor: default;
+}
+
 .settings-input-wide {
   max-width: 40rem;
 }
