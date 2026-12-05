@@ -941,3 +941,29 @@ func TestUpdateVolume(t *testing.T) {
 	s.handleUpdateVolume(rr, req)
 	assert.Equal(t, http.StatusBadRequest, rr.Code)
 }
+
+// The edit page links back to this device's card on the home page.
+func TestHandleUpdateDeviceGet_BackLink(t *testing.T) {
+	s := newTestServer(t)
+	ctx := context.Background()
+
+	user := data.User{Username: "testuser"}
+	require.NoError(t, gorm.G[data.User](s.DB).Create(ctx, &user))
+	device := data.Device{
+		ID:       "kitchen-display",
+		Username: "testuser",
+		Name:     "Kitchen",
+	}
+	require.NoError(t, gorm.G[data.Device](s.DB).Create(ctx, &device))
+
+	req := httptest.NewRequest(http.MethodGet, "/devices/"+device.ID+"/update", nil)
+	req = req.WithContext(context.WithValue(req.Context(), userContextKey, &user))
+	req = req.WithContext(context.WithValue(req.Context(), deviceContextKey, &device))
+	rr := httptest.NewRecorder()
+	s.handleUpdateDeviceGet(rr, req)
+	require.Equal(t, http.StatusOK, rr.Code)
+
+	body := rr.Body.String()
+	assert.Contains(t, body, `class="settings-back" href="/#device-card-kitchen-display"`)
+	assert.Contains(t, body, "Back to devices")
+}

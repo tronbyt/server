@@ -103,6 +103,9 @@
     <div class="settings-page">
         <header class="settings-page-header">
             <div>
+                <a class="settings-back" href="/#device-card-{{ .Device.ID }}">
+                    <i class="fa-solid fa-arrow-left" aria-hidden="true"></i> {{ t .Localizer "Back to devices" }}
+                </a>
                 <p class="settings-eyebrow">{{ t .Localizer "Device Settings" }}</p>
                 <h1>{{ .Device.Name }}</h1>
                 <p class="settings-page-copy">{{ .Device.Type.String }}</p>

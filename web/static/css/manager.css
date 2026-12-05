@@ -67,6 +67,7 @@
   background: var(--surface-bg);
   box-shadow: 0 12px 32px var(--shadow-color);
   margin-bottom: 20px;
+  scroll-margin-top: 1rem;
 }
 
 /* Toggle switch styles */
