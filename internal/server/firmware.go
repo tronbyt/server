@@ -66,28 +66,25 @@ func (s *Server) includeFirmwareAlpha() bool {
 	return s.Config.FirmwareIncludeAlpha && s.Config.GitHubToken != ""
 }
 
-func draftFirmwareCacheIncomplete(releasesDir, tag string) bool {
-	if tag == "" {
+// draftFirmwareCacheIncomplete reports whether the draft (alpha) release directory
+// is missing any firmware file the server expects from the current asset mapping.
+// A single unrelated binary must not mark the cache complete when new device
+// types are added to the mapping.
+func draftFirmwareCacheIncomplete(releasesDir, tag string, mapping map[string]string) bool {
+	if tag == "" || len(mapping) == 0 {
 		return true
 	}
 	versionDir := filepath.Join(releasesDir, tag)
-	entries, err := os.ReadDir(versionDir)
-	if err != nil {
-		return true
-	}
-	for _, entry := range entries {
-		if entry.IsDir() {
+	for _, localName := range mapping {
+		if localName == "" {
 			continue
 		}
-		name := entry.Name()
-		if strings.HasSuffix(name, ".bin") || name == "tronberry" {
-			info, err := entry.Info()
-			if err == nil && info.Size() > 0 {
-				return false
-			}
+		info, err := os.Stat(filepath.Join(versionDir, localName))
+		if err != nil || info.IsDir() || info.Size() == 0 {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 var firmwareVersionTagPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
@@ -305,7 +302,7 @@ func (s *Server) syncFirmwareDraftReleaseByTag(
 	token, releasesDir string,
 ) {
 	tag := firmwareAlphaReleaseTag
-	if !validFirmwareVersionTag(tag) || !draftFirmwareCacheIncomplete(releasesDir, tag) {
+	if !validFirmwareVersionTag(tag) || !draftFirmwareCacheIncomplete(releasesDir, tag, mapping) {
 		return
 	}
 
