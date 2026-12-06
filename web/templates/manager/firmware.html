@@ -41,18 +41,6 @@
         {{ end }}
     </section>
     {{ end }}
-    {{ if .URLWarning }}
-    <section class="settings-card w3-panel w3-red w3-border w3-border-red">
-        <div class="settings-card-header">
-            <h2>
-                <i class="fa-solid fa-triangle-exclamation"></i> {{ t .Localizer "Warning: Localhost URL Detected" }}
-            </h2>
-            <p>
-                {{ t .Localizer "The firmware image URL uses localhost which will not work:" }} <strong>{{ .Device.ImgURL }}</strong>. {{ t .Localizer "Either replace localhost with the IP or hostname of this server, or connect to this server over its IP or hostname, edit the device and click the refresh buttons by the device's image URLs, then return here." }}
-            </p>
-        </div>
-    </section>
-    {{ end }}
     {{ $prioritizeOTA := and .Device.OTACapable .Device.PreferFirmwareUpdateUI }}
     {{ $showOTA := .Device.OTACapable }}
     {{ if and $showOTA $prioritizeOTA }}

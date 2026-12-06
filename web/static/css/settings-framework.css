@@ -36,6 +36,21 @@
   padding: 4px 2px 10px;
 }
 
+.settings-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0 0 10px;
+  color: var(--link-color);
+  font-size: 0.95rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.settings-back:hover {
+  text-decoration: underline;
+}
+
 .settings-eyebrow {
   margin: 0 0 6px;
   font-size: 0.85rem;
@@ -286,6 +301,11 @@
   width: 100%;
   max-width: 28rem;
   padding: 0.7rem 0.85rem;
+}
+
+.settings-input[readonly] {
+  background: var(--surface-subtle);
+  cursor: default;
 }
 
 .settings-input-wide {

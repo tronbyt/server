@@ -389,6 +389,7 @@ func (s *Server) getDeviceTypeChoices(localizer *i18n.Localizer) []DeviceTypeGro
 		data.DeviceTidbytGen1,
 		data.DeviceTidbytGen2,
 		data.DeviceTronbytS3,
+		data.DeviceNiblet,
 		data.DeviceTronbytS3Wide,
 		data.DeviceMatrixPortal,
 		data.DeviceMatrixPortalWS,

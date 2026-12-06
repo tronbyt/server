@@ -364,12 +364,6 @@ func (s *Server) handleUpdateDeviceGet(w http.ResponseWriter, r *http.Request) {
 		firmwareVersion = availableVersions[0]
 	}
 
-	// Check if URL contains localhost
-	imgURL := device.ImgURL
-	var urlWarning string
-	if strings.Contains(imgURL, "localhost") || strings.Contains(imgURL, "127.0.0.1") {
-		urlWarning = "localhost"
-	}
 	defaultImgURL := s.getImageURL(r, device.ID)
 	defaultWsURL := s.getWebsocketURL(r, device.ID)
 	firmwareImgURL := ""
@@ -408,7 +402,6 @@ func (s *Server) handleUpdateDeviceGet(w http.ResponseWriter, r *http.Request) {
 		AvailableFirmwareVersions: availableVersions,
 		FirmwareReleases:          s.GetAllAvailableFirmwareReleaseNotesForDevice(device),
 		Localizer:                 localizer,
-		URLWarning:                urlWarning,
 		FirmwareVersionSelectID:   "firmware_version_select",
 		CustomFirmwareFileInputID: "custom_firmware_file",
 		FirmwareOTAFormID:         "device_firmware_ota_form",

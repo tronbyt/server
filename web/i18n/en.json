@@ -515,6 +515,9 @@
   "Raspberry Pi Wide": {
     "other": "Raspberry Pi Wide"
   },
+  "Niblet": {
+    "other": "Niblet"
+  },
   "Tronbyt S3": {
     "other": "Tronbyt S3"
   },
@@ -1433,6 +1436,9 @@
   "Image URL": {
     "other": "Image URL"
   },
+  "HTTP URL": {
+    "other": "HTTP URL"
+  },
   "Leave blank unless advanced user.": {
     "other": "Leave blank unless advanced user."
   },
@@ -1534,6 +1540,9 @@
   },
   "Device Settings": {
     "other": "Device Settings"
+  },
+  "Back to devices": {
+    "other": "Back to devices"
   },
   "Device Name": {
     "other": "Device Name"
@@ -2297,8 +2306,8 @@
   "The firmware image URL uses localhost which will not work:": {
     "other": "The firmware image URL uses localhost which will not work:"
   },
-  "Either replace localhost with the IP or hostname of this server, or connect to this server over its IP or hostname, edit the device and click the refresh buttons by the device's image URLs, then return here.": {
-    "other": "Either replace localhost with the IP or hostname of this server, or connect to this server over its IP or hostname, edit the device and click the refresh buttons by the device's image URLs, then return here."
+  "Either open this server using its IP or hostname instead of localhost, or on Edit Device click Reset beside the WebSocket and Image URL fields, click Save, then return here.": {
+    "other": "Either open this server using its IP or hostname instead of localhost, or on Edit Device click Reset beside the WebSocket and Image URL fields, click Save, then return here."
   },
   "recommended": {
     "other": "recommended"

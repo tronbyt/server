@@ -466,6 +466,23 @@ func TestUpdateFirmwareBinariesSkipsDraftReleasesUnlessEnabled(t *testing.T) {
 	assert.Contains(t, versions, "alpha")
 }
 
+func TestDraftFirmwareCacheIncompleteRequiresAllMappedFiles(t *testing.T) {
+	s := newTestServerAPI(t)
+	mapping := map[string]string{
+		"tidbyt-gen1_firmware.bin": "tidbyt-gen1.bin",
+		"niblet_firmware.bin":      "niblet.bin",
+	}
+	releasesDir := filepath.Join(s.DataDir, "firmware", "releases")
+	alphaDir := filepath.Join(releasesDir, "alpha")
+	require.NoError(t, os.MkdirAll(alphaDir, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(alphaDir, "tidbyt-gen1.bin"), []byte{0xE9, 1, 2, 3}, 0644))
+
+	assert.True(t, draftFirmwareCacheIncomplete(releasesDir, "alpha", mapping))
+
+	require.NoError(t, os.WriteFile(filepath.Join(alphaDir, "niblet.bin"), []byte{0xE9, 4, 5, 6}, 0644))
+	assert.False(t, draftFirmwareCacheIncomplete(releasesDir, "alpha", mapping))
+}
+
 func TestFirmwareDraftSyncOnETag304(t *testing.T) {
 	s := newTestServerAPI(t)
 	s.Config.GitHubToken = "test-token"
@@ -511,6 +528,58 @@ func TestFirmwareDraftSyncOnETag304(t *testing.T) {
 	assert.Equal(t, 1, listHits)
 	assert.Equal(t, 1, tagHits)
 	assert.FileExists(t, filepath.Join(s.DataDir, "firmware", "releases", "alpha", "tidbyt-gen1.bin"))
+}
+
+func TestFirmwareDraftSyncOnETag304BackfillsMissingMappedAlphaAssets(t *testing.T) {
+	s := newTestServerAPI(t)
+	s.Config.GitHubToken = "test-token"
+	s.Config.FirmwareIncludeAlpha = true
+	t.Setenv("FIRMWARE_REPO", "")
+	t.Setenv("TRONBERRY_REPO", "none")
+
+	firmwareBytes := []byte{0xE9}
+	firmwareBytes = append(firmwareBytes, make([]byte, 63)...)
+
+	const etag = `"releases-with-alpha-partial"`
+	var tagHits int
+
+	alphaDir := filepath.Join(s.DataDir, "firmware", "releases", "alpha")
+	require.NoError(t, os.MkdirAll(alphaDir, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(alphaDir, "tidbyt-gen1.bin"), firmwareBytes, 0644))
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/repos/tronbyt/firmware-esp32/releases") && !strings.Contains(r.URL.Path, "/tags/"):
+			if r.Header.Get("If-None-Match") == etag {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			w.Header().Set("ETag", etag)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`[{"tag_name":"v1.0.0","draft":false,"assets":[]}]`))
+		case strings.HasPrefix(r.URL.Path, "/repos/tronbyt/firmware-esp32/releases/tags/alpha"):
+			tagHits++
+			base := "http://" + r.Host
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"tag_name":"alpha","name":"Alpha","draft":true,"assets":[
+				{"name":"tidbyt-gen1_firmware.bin","url":"%[1]s/api-gen1","browser_download_url":"%[1]s/browser-gen1"},
+				{"name":"niblet_firmware.bin","url":"%[1]s/api-niblet","browser_download_url":"%[1]s/browser-niblet"}
+			]}`, base)
+		case strings.HasSuffix(r.URL.Path, "-gen1") || strings.HasSuffix(r.URL.Path, "-niblet"):
+			w.Header().Set("Content-Type", "application/octet-stream")
+			_, _ = w.Write(firmwareBytes)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(ts.Close)
+	s.githubAPIBase = ts.URL
+
+	require.NoError(t, s.setSetting("firmware_releases_etag_top5_alphatrue", etag))
+
+	require.NoError(t, s.UpdateFirmwareBinaries(5))
+	assert.Equal(t, 1, tagHits)
+	assert.FileExists(t, filepath.Join(alphaDir, "niblet.bin"))
 }
 
 func TestGetLatestFirmwareVersionIgnoresAlphaTag(t *testing.T) {

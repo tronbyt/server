@@ -198,6 +198,24 @@ func TestDeviceTypeCanvasAndDisplaySize(t *testing.T) {
 	}
 }
 
+// Niblet is an ESP32-S3 64x32 board with its own pin map; it must not reuse
+// the Tronbyt S3 firmware image.
+func TestDeviceTypeNibletHasItsOwnFirmware(t *testing.T) {
+	assert.True(t, DeviceNiblet.SupportsFirmware())
+	assert.True(t, DeviceNiblet.SupportsOTA())
+	nibletWidth, nibletHeight := DeviceNiblet.DisplaySize()
+	assert.Equal(t, 64, nibletWidth)
+	assert.Equal(t, 32, nibletHeight)
+
+	firmware := DeviceNiblet.FirmwareFilename(false)
+	merged := DeviceNiblet.MergedFilename(false)
+	assert.Equal(t, "niblet.bin", firmware)
+	assert.Equal(t, "niblet_merged.bin", merged)
+	assert.NotEqual(t, DeviceTronbytS3.FirmwareFilename(false), firmware)
+	assert.NotEqual(t, DeviceTronbytS3.MergedFilename(false), merged)
+	assert.Equal(t, NibletBrightnessScale, DeviceNiblet.DefaultBrightnessScale())
+}
+
 // The square MatrixPortal is a firmware device, so it needs its own binaries
 // rather than silently inheriting the 64x32 ones: flashing those would light
 // the panel at the wrong geometry.
@@ -339,6 +357,7 @@ func TestDeviceType_SupportsAudio(t *testing.T) {
 	assert.True(t, DeviceRaspberryPiSquare.SupportsAudio())
 	assert.True(t, DeviceTronbytS3.SupportsAudio())
 	assert.True(t, DeviceTronbytS3Wide.SupportsAudio())
+	assert.True(t, DeviceNiblet.SupportsAudio())
 	assert.True(t, DeviceMatrixPortal.SupportsAudio())
 	assert.True(t, DeviceMatrixPortalWS.SupportsAudio())
 	assert.True(t, DeviceMatrixPortalSquare.SupportsAudio())
@@ -360,6 +379,13 @@ func TestDeviceType_SupportsAudio(t *testing.T) {
 	assert.True(t, gen2Dev.SupportsAudio())
 	assert.Equal(t, AudioCapPiezo, gen2Dev.GetAudioCapability())
 	assert.True(t, gen2Dev.HasSpeaker())
+
+	nibletDev := &Device{
+		Type: DeviceNiblet,
+	}
+	assert.True(t, nibletDev.SupportsAudio())
+	assert.Equal(t, AudioCapPiezo, nibletDev.GetAudioCapability())
+	assert.True(t, nibletDev.HasSpeaker())
 }
 
 func TestDevicePreferFirmwareUpdateUI(t *testing.T) {

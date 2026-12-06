@@ -44,6 +44,7 @@ const (
 	DeviceRaspberryPi
 	DeviceRaspberryPiWide
 	DeviceRaspberryPiSquare
+	DeviceNiblet
 	DeviceOther
 )
 
@@ -63,6 +64,7 @@ var DeviceTypeToString = map[DeviceType]string{
 	DeviceRaspberryPi:        "raspberrypi",
 	DeviceRaspberryPiWide:    "raspberrypi_wide",
 	DeviceRaspberryPiSquare:  "raspberrypi_square",
+	DeviceNiblet:             "niblet",
 	DeviceOther:              "other",
 }
 
@@ -85,6 +87,7 @@ const (
 	TidbytGen1BrightnessScale = "0,1,15,25,35,50"
 	TidbytGen2BrightnessScale = "0,3,8,16,35,100"
 	S3BrightnessScale         = "0,1,8,12,35,100"
+	NibletBrightnessScale     = "0,1,7,25,35,50"
 )
 
 // DeviceTypeDefaultBrightnessScale maps each device type to its default brightness scale
@@ -106,6 +109,7 @@ var DeviceTypeDefaultBrightnessScale = map[DeviceType]string{
 	DeviceRaspberryPi:        S3BrightnessScale,
 	DeviceRaspberryPiWide:    S3BrightnessScale,
 	DeviceRaspberryPiSquare:  S3BrightnessScale,
+	DeviceNiblet:             NibletBrightnessScale,
 	DeviceOther:              S3BrightnessScale,
 }
 
@@ -149,6 +153,8 @@ func (dt DeviceType) String() string {
 		return "Waveshare S3"
 	case DeviceWaveshareS3Wide:
 		return "Waveshare S3 Wide"
+	case DeviceNiblet:
+		return "Niblet"
 	case DeviceOther:
 		return "Other"
 	default:
@@ -167,7 +173,7 @@ const (
 // DefaultAudioCapability returns the default audio hardware capability for the device type.
 func (dt DeviceType) DefaultAudioCapability() AudioCapability {
 	switch dt {
-	case DeviceTidbytGen2:
+	case DeviceTidbytGen2, DeviceNiblet:
 		return AudioCapPiezo
 	case DeviceRaspberryPi, DeviceRaspberryPiWide, DeviceRaspberryPiSquare:
 		return AudioCapFull
@@ -850,7 +856,7 @@ func (dt DeviceType) DisplaySize() (width, height int) {
 
 func (dt DeviceType) SupportsFirmware() bool {
 	switch dt {
-	case DeviceTidbytGen1, DeviceTidbytGen2, DevicePixoticker, DeviceTronbytS3, DeviceTronbytS3Wide, DeviceMatrixPortal, DeviceMatrixPortalWS, DeviceMatrixPortalSquare, DeviceMatrixPortalWide, DeviceWaveshareS3, DeviceWaveshareS3Wide:
+	case DeviceTidbytGen1, DeviceTidbytGen2, DevicePixoticker, DeviceTronbytS3, DeviceTronbytS3Wide, DeviceMatrixPortal, DeviceMatrixPortalWS, DeviceMatrixPortalSquare, DeviceMatrixPortalWide, DeviceWaveshareS3, DeviceWaveshareS3Wide, DeviceNiblet:
 		return true
 	default:
 		return false
@@ -861,7 +867,7 @@ func (dt DeviceType) SupportsFirmware() bool {
 func (dt DeviceType) SupportsOTA() bool {
 	switch dt {
 	// DevicePixoticker is intentionally omitted (not enough flash memory)
-	case DeviceTidbytGen1, DeviceTidbytGen2, DeviceTronbytS3, DeviceTronbytS3Wide, DeviceMatrixPortal, DeviceMatrixPortalWS, DeviceMatrixPortalSquare, DeviceMatrixPortalWide, DeviceWaveshareS3, DeviceWaveshareS3Wide, DeviceRaspberryPi, DeviceRaspberryPiWide, DeviceRaspberryPiSquare:
+	case DeviceTidbytGen1, DeviceTidbytGen2, DeviceTronbytS3, DeviceTronbytS3Wide, DeviceMatrixPortal, DeviceMatrixPortalWS, DeviceMatrixPortalSquare, DeviceMatrixPortalWide, DeviceWaveshareS3, DeviceWaveshareS3Wide, DeviceNiblet, DeviceRaspberryPi, DeviceRaspberryPiWide, DeviceRaspberryPiSquare:
 		return true
 	default:
 		return false
@@ -896,6 +902,8 @@ func (dt DeviceType) FirmwareFilename(swapColors bool) string {
 		return "waveshare-s3.bin"
 	case DeviceWaveshareS3Wide:
 		return "waveshare-s3-wide.bin"
+	case DeviceNiblet:
+		return "niblet.bin"
 	case DeviceRaspberryPi, DeviceRaspberryPiWide, DeviceRaspberryPiSquare:
 		return "tronberry"
 	default:
@@ -909,6 +917,8 @@ func (dt DeviceType) MergedFilename(swapColors bool) string {
 		return "tidbyt-gen1_merged.bin"
 	case DeviceTronbytS3, DeviceTronbytS3Wide:
 		return "tronbyt-S3_merged.bin"
+	case DeviceNiblet:
+		return "niblet_merged.bin"
 	case DeviceMatrixPortal, DeviceMatrixPortalWS:
 		return "matrixportal-s3_merged.bin"
 	case DeviceMatrixPortalSquare:
