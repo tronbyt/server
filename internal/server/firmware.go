@@ -498,6 +498,7 @@ func (s *Server) UpdateFirmwareBinaries(maxReleases int) error {
 		"matrixportal-s3-waveshare_firmware.bin": "matrixportal-s3-waveshare.bin",
 		"waveshare-s3_firmware.bin":              "waveshare-s3.bin",
 		"waveshare-s3-wide_firmware.bin":         "waveshare-s3-wide.bin",
+		"niblet_firmware.bin":                    "niblet.bin",
 		// Merged binaries (bootloader + partition + app, flashable at 0x0)
 		"tidbyt-gen1_merged.bin":            "tidbyt-gen1_merged.bin",
 		"tronbyt-s3_merged.bin":             "tronbyt-S3_merged.bin",
@@ -506,6 +507,7 @@ func (s *Server) UpdateFirmwareBinaries(maxReleases int) error {
 		"matrixportal-s3-wide_merged.bin":   "matrixportal-s3-wide_merged.bin",
 		"waveshare-s3_merged.bin":           "waveshare-s3_merged.bin",
 		"waveshare-s3-wide_merged.bin":      "waveshare-s3-wide_merged.bin",
+		"niblet_merged.bin":                 "niblet_merged.bin",
 	}
 
 	firmwareRepo := os.Getenv("FIRMWARE_REPO")

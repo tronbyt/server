@@ -700,6 +700,7 @@ func TestHandleUpdateDevice_AudioCapabilityVisibility(t *testing.T) {
 		{"pixoticker hidden", data.DevicePixoticker, false},
 		{"gen2 shown", data.DeviceTidbytGen2, true},
 		{"s3 shown", data.DeviceTronbytS3, true},
+		{"niblet shown", data.DeviceNiblet, true},
 		{"tronberry shown", data.DeviceRaspberryPi, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
