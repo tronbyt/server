@@ -1433,6 +1433,9 @@
   "Image URL": {
     "other": "Bild-URL"
   },
+  "HTTP URL": {
+    "other": "HTTP-URL"
+  },
   "Leave blank unless advanced user.": {
     "other": "Leer lassen, es sei denn, Sie sind ein fortgeschrittener Benutzer."
   },
@@ -2300,8 +2303,8 @@
   "The firmware image URL uses localhost which will not work:": {
     "other": "Die Firmware-Bild-URL verwendet localhost, was nicht funktionieren wird:"
   },
-  "Either replace localhost with the IP or hostname of this server, or connect to this server over its IP or hostname, edit the device and click the refresh buttons by the device's image URLs, then return here.": {
-    "other": "Ersetzen Sie entweder localhost durch die IP-Adresse oder den Hostnamen dieses Servers, oder verbinden Sie sich über die IP-Adresse oder den Hostnamen mit diesem Server, bearbeiten Sie das Gerät, klicken Sie auf die Aktualisierungsschaltflächen bei den Bild-URLs des Geräts, und kehren Sie dann hierher zurück."
+  "Either open this server using its IP or hostname instead of localhost, or on Edit Device click Reset beside the WebSocket and Image URL fields, click Save, then return here.": {
+    "other": "Öffnen Sie diesen Server entweder über seine IP-Adresse oder seinen Hostnamen statt localhost, oder gehen Sie zu Gerät bearbeiten, klicken Sie neben den WebSocket- und Bild-URL-Feldern auf Zurücksetzen, klicken Sie auf Speichern, und kehren Sie dann hierher zurück."
   },
   "recommended": {
     "other": "empfohlen"

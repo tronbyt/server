@@ -74,7 +74,7 @@
                     <div class="w3-panel w3-red w3-border w3-border-red">
                         <strong><i class="fa-solid fa-triangle-exclamation"></i> {{ t .Localizer "Warning: Localhost URL Detected" }}</strong>
                         <p>
-                            {{ t .Localizer "The firmware image URL uses localhost which will not work:" }} <strong>{{ .Device.ImgURL }}</strong>. {{ t .Localizer "Either replace localhost with the IP or hostname of this server, or connect to this server over its IP or hostname, edit the device and click the refresh buttons by the device's image URLs, then return here." }}
+                            {{ t .Localizer "The firmware image URL uses localhost which will not work:" }} <strong>{{ .Device.ImgURL }}</strong>. {{ t .Localizer "Either open this server using its IP or hostname instead of localhost, or on Edit Device click Reset beside the WebSocket and Image URL fields, click Save, then return here." }}
                         </p>
                     </div>
                 </div>
