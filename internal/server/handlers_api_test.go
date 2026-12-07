@@ -668,6 +668,61 @@ func TestHandlePushAppBackground(t *testing.T) {
 	}
 }
 
+// TestHandlePushAppRegularInstallation verifies that pushing a regular installation
+// by its iname shows it once without creating a "pushed:<id>" copy, so a later push
+// renders it again instead of re-sending a cached image.
+func TestHandlePushAppRegularInstallation(t *testing.T) {
+	s := newTestServerAPI(t)
+	ctx := context.Background()
+	apiKey := "device_api_key"
+	deviceID := "testdevice"
+	appID := setupColorApp(t, s)
+
+	var appPath string
+	for _, app := range s.ListSystemApps() {
+		if app.ID == appID {
+			appPath = app.Path
+		}
+	}
+	require.NotEmpty(t, appPath)
+
+	const iname = "100"
+	regularApp := data.App{
+		DeviceID: deviceID,
+		Iname:    iname,
+		Name:     appID,
+		Enabled:  true,
+		Path:     &appPath,
+		Config:   map[string]any{"color": "#ff0000"},
+	}
+	require.NoError(t, gorm.G[data.App](s.DB).Create(ctx, &regularApp))
+
+	ch := s.Broadcaster.Subscribe(deviceID)
+	defer s.Broadcaster.Unsubscribe(deviceID, ch)
+
+	for range 2 {
+		body, _ := json.Marshal(PushAppData{InstallationID: iname})
+		req := newAPIRequest("POST", fmt.Sprintf("/v0/devices/%s/push_app", deviceID), apiKey, body)
+		rr := httptest.NewRecorder()
+		s.ServeHTTP(rr, req)
+		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+		assert.Equal(t, "App pushed.", rr.Body.String())
+
+		select {
+		case <-ch:
+		default:
+			t.Fatal("push must notify the device broadcaster")
+		}
+	}
+
+	count, err := gorm.G[data.App](s.DB).Where("device_id = ? AND pushed = ?", deviceID, true).Count(ctx, "*")
+	require.NoError(t, err)
+	assert.Zero(t, count, "pushing a regular installation must not create a pushed installation")
+
+	_, err = os.Stat(filepath.Join(s.DataDir, "webp", deviceID, "pushed", iname+".webp"))
+	assert.True(t, os.IsNotExist(err), "pushing a regular installation must not cache a pushed image")
+}
+
 func TestHandleListInstallations(t *testing.T) {
 	s := newTestServerAPI(t)
 	apiKey := "test_api_key"
