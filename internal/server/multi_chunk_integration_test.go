@@ -1472,13 +1472,9 @@ func TestPushImage_AutoChunking_Ephemeral(t *testing.T) {
 	}
 }
 
-// TestProcessInstallationPush_ChunksOverHTTP verifies that a multi-chunk push of a regular
-// installation, with no WebSocket subscriber, plays every chunk on the next HTTP polls.
-func TestProcessInstallationPush_ChunksOverHTTP(t *testing.T) {
-	s := newTestServerAPI(t)
-	ctx := context.Background()
-	s.Config.MaxChunkSizeESP = 2000
-
+// encodeOversizedAnimation returns an animation larger than a 2000-byte chunk budget.
+func encodeOversizedAnimation(t *testing.T) []byte {
+	t.Helper()
 	frames := make([]*image.RGBA, 40)
 	for i := range frames {
 		img := image.NewRGBA(image.Rect(0, 0, 64, 32))
@@ -1491,6 +1487,17 @@ func TestProcessInstallationPush_ChunksOverHTTP(t *testing.T) {
 	}
 	rawWebP, err := chunker.EncodeFramesToWebP(frames, 50*time.Millisecond)
 	require.NoError(t, err)
+	return rawWebP
+}
+
+// TestProcessInstallationPush_ChunksOverHTTP verifies that a multi-chunk push of a regular
+// installation, with no WebSocket subscriber, plays every chunk on the next HTTP polls.
+func TestProcessInstallationPush_ChunksOverHTTP(t *testing.T) {
+	s := newTestServerAPI(t)
+	ctx := context.Background()
+	s.Config.MaxChunkSizeESP = 2000
+
+	rawWebP := encodeOversizedAnimation(t)
 
 	appPath := "system-apps/apps/anim/anim.star"
 	app := &data.App{DeviceID: "chunkdevice", Iname: "100", Name: "anim", Enabled: true, Path: &appPath}
@@ -1508,4 +1515,28 @@ func TestProcessInstallationPush_ChunksOverHTTP(t *testing.T) {
 		assert.Equal(t, app.Iname, servedApp.Iname)
 		assert.Equal(t, chunks[i].WebPBytes, served, "poll %d must serve chunk %d", i, i)
 	}
+}
+
+// TestProcessInstallationPush_ChunksBehindQueuedImage verifies that a multi-chunk push of a
+// regular installation still shows when an image is already queued for HTTP polling.
+func TestProcessInstallationPush_ChunksBehindQueuedImage(t *testing.T) {
+	s := newTestServerAPI(t)
+	ctx := context.Background()
+	s.Config.MaxChunkSizeESP = 2000
+
+	appPath := "system-apps/apps/anim/anim.star"
+	app := &data.App{DeviceID: "chunkdevice", Iname: "100", Name: "anim", Enabled: true, Path: &appPath}
+	device := &data.Device{ID: "chunkdevice", Username: "testuser", DefaultInterval: 15, Apps: []*data.App{app}}
+	require.NoError(t, s.savePushedImage(device.ID, "", "", dummyChunkWebP1))
+
+	require.NoError(t, s.processInstallationPush(ctx, device, app, "", false, encodeOversizedAnimation(t)))
+	chunks := s.getAppChunks(device.ID, app)
+	require.GreaterOrEqual(t, len(chunks), 2)
+
+	served, _, _, err := s.GetNextAppImageHTTP(ctx, device, nil, "")
+	require.NoError(t, err)
+	assert.Equal(t, dummyChunkWebP1, served, "the queued image must be served first")
+	served, _, _, err = s.GetNextAppImageHTTP(ctx, device, nil, "")
+	require.NoError(t, err)
+	assert.Equal(t, chunks[0].WebPBytes, served, "the push must be served after the queued image")
 }

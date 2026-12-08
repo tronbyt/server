@@ -756,8 +756,9 @@ func (s *Server) processInstallationPush(ctx context.Context, device *data.Devic
 		return nil
 	}
 	// HTTP polling plays the installation's chunks in sequence from the next request on;
-	// rotation only does so for an installation that is enabled and scheduled.
-	if app.Enabled && IsAppScheduleActive(app, device) {
+	// rotation only does so for an installation that is enabled and scheduled. A queued image
+	// is served first and ends the sequence, so the push then queues behind it instead.
+	if app.Enabled && IsAppScheduleActive(app, device) && !s.hasEphemeralPushed(device.ID) {
 		s.deviceChunkMu.Lock()
 		s.deviceCurrentChunkApp[device.ID] = app.Iname
 		s.deviceChunkIndices[device.ID] = 0
