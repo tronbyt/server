@@ -758,11 +758,15 @@ func TestHandlePushAppRegularInstallationBackground(t *testing.T) {
 }
 
 // TestHandlePushAppRegularInstallationRefreshState verifies that a background push ends an
-// HTTP chunk sequence of the replaced render.
+// HTTP chunk sequence of the replaced render and clears an empty last render, so rotation
+// shows the refreshed installation again.
 func TestHandlePushAppRegularInstallationRefreshState(t *testing.T) {
 	s := newTestServerAPI(t)
+	ctx := context.Background()
 	deviceID := "testdevice"
 	app := createColorInstallation(t, s, "100")
+	_, err := gorm.G[data.App](s.DB).Where("id = ?", app.ID).Select("EmptyLastRender").Updates(ctx, data.App{EmptyLastRender: true})
+	require.NoError(t, err)
 	s.deviceCurrentChunkApp[deviceID] = app.Iname
 	s.deviceChunkIndices[deviceID] = 1
 
@@ -774,6 +778,9 @@ func TestHandlePushAppRegularInstallationRefreshState(t *testing.T) {
 
 	assert.NotContains(t, s.deviceCurrentChunkApp, deviceID, "the replaced render's chunk sequence must end")
 	assert.NotContains(t, s.deviceChunkIndices, deviceID)
+	saved, err := gorm.G[data.App](s.DB).Where("id = ?", app.ID).First(ctx)
+	require.NoError(t, err)
+	assert.False(t, saved.EmptyLastRender, "a successful push must clear the empty last render")
 }
 
 // TestHandlePushAppRegularInstallationEmptyConfig verifies that an explicit empty config is

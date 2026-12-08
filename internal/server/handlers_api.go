@@ -802,6 +802,14 @@ func (s *Server) saveInstallationRender(ctx context.Context, device *data.Device
 	}
 	s.deviceChunkMu.Unlock()
 
+	// Rotation skips an installation whose last render was empty, which this one isn't.
+	if app.EmptyLastRender {
+		if _, err := gorm.G[data.App](s.DB).Where("id = ?", app.ID).Select("EmptyLastRender").Updates(ctx, data.App{EmptyLastRender: false}); err != nil {
+			slog.Error("Failed to clear empty render state", "app", app.Iname, "error", err)
+		} else {
+			app.EmptyLastRender = false
+		}
+	}
 	return chunks, nil
 }
 
