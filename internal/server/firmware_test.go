@@ -591,3 +591,40 @@ func TestGetLatestFirmwareVersionIgnoresAlphaTag(t *testing.T) {
 	}
 	assert.Equal(t, "v9.0.0", s.GetLatestFirmwareVersion())
 }
+
+func TestUpdateFirmwareBinariesPrunesOldReleases(t *testing.T) {
+	s := newTestServerAPI(t)
+	t.Setenv("FIRMWARE_REPO", "")
+	t.Setenv("TRONBERRY_REPO", "")
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotModified)
+	}))
+	t.Cleanup(ts.Close)
+	s.githubAPIBase = ts.URL
+
+	releasesDir := filepath.Join(s.DataDir, "firmware", "releases")
+	writeFiles := func(version string, names ...string) {
+		t.Helper()
+		dir := filepath.Join(releasesDir, version)
+		require.NoError(t, os.MkdirAll(dir, 0755))
+		for _, name := range names {
+			require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(name), 0644))
+		}
+	}
+	for _, version := range []string{"v1.0.0", "v1.1.0", "v1.2.0", "v1.3.0", "v1.4.0", "v1.5.0", "v1.6.0", "alpha"} {
+		writeFiles(version, "tidbyt-gen1.bin", "release.json", "release-firmware-esp32.json")
+	}
+	writeFiles("v1.0.0", "tronberry", "release-tronberry.json")
+
+	require.NoError(t, s.UpdateFirmwareBinaries(FirmwareReleasesAtStartup))
+
+	assert.NoDirExists(t, filepath.Join(releasesDir, "v1.1.0"))
+	for _, version := range []string{"v1.2.0", "v1.3.0", "v1.4.0", "v1.5.0", "v1.6.0", "alpha"} {
+		assert.FileExists(t, filepath.Join(releasesDir, version, "tidbyt-gen1.bin"))
+	}
+	assert.NoFileExists(t, filepath.Join(releasesDir, "v1.0.0", "tidbyt-gen1.bin"))
+	assert.NoFileExists(t, filepath.Join(releasesDir, "v1.0.0", "release-firmware-esp32.json"))
+	assert.FileExists(t, filepath.Join(releasesDir, "v1.0.0", "tronberry"))
+	assert.FileExists(t, filepath.Join(releasesDir, "v1.0.0", "release-tronberry.json"))
+}
