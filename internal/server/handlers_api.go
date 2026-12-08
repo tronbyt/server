@@ -525,7 +525,7 @@ func (s *Server) handlePushApp(w http.ResponseWriter, r *http.Request) {
 	// own image; a one-off config must not end up in the rotation, so it is only shown once.
 	if existingApp != nil && !existingApp.Pushed &&
 		(dataReq.Config == nil || isConfigEqual(dataReq.Config, existingApp.Config)) {
-		err = s.processInstallationPush(device, existingApp, dataReq.CoalesceID, dataReq.Background, imgBytes)
+		err = s.processInstallationPush(r.Context(), device, existingApp, dataReq.CoalesceID, dataReq.Background, imgBytes)
 	} else {
 		err = s.processPushedImage(r.Context(), device, pushedID, dataReq.CoalesceID, dataReq.Background, imgBytes)
 	}
@@ -740,31 +740,10 @@ func (s *Server) processPushedImage(ctx context.Context, device *data.Device, in
 // processInstallationPush saves a push's render as a regular installation's own image and,
 // unless it is a background push, shows it now. Background pushes only refresh the image
 // the installation shows on its next turn in the rotation, so they never interrupt the device.
-func (s *Server) processInstallationPush(device *data.Device, app *data.App, coalesceID string, background bool, imgBytes []byte) error {
-	var chunks []chunker.RenderChunk
-	if maxChunkSize := s.GetMaxChunkSizeForDevice(device); maxChunkSize > 0 && len(imgBytes) > maxChunkSize {
-		targetDurationMs := device.GetEffectiveDwellTime(app) * 1000
-		if app.ShowFullAnimation != nil && *app.ShowFullAnimation {
-			targetDurationMs = 0
-		}
-		splitChunks, err := chunker.SplitWebPBytesIntoChunks(imgBytes, maxChunkSize, s.GetMaxChunkDurationForDevice(device), targetDurationMs)
-		if err == nil && len(splitChunks) > 1 {
-			chunks = splitChunks
-		}
-	}
-
-	if len(chunks) > 1 {
-		if err := s.saveAppChunks(device.ID, app, chunks); err != nil {
-			return err
-		}
-	} else {
-		s.cleanupAppChunks(device.ID, app)
-		if err := s.writeDeviceImage(device.ID, appWebpName(app), imgBytes); err != nil {
-			return err
-		}
-	}
-	if background {
-		return nil
+func (s *Server) processInstallationPush(ctx context.Context, device *data.Device, app *data.App, coalesceID string, background bool, imgBytes []byte) error {
+	chunks, err := s.saveInstallationRender(ctx, device, app, imgBytes)
+	if err != nil || background {
+		return err
 	}
 
 	if len(chunks) <= 1 {
@@ -786,6 +765,44 @@ func (s *Server) processInstallationPush(device *data.Device, app *data.App, coa
 		return nil
 	}
 	return s.savePushedImage(device.ID, "", coalesceID, chunks[0].WebPBytes)
+}
+
+// saveInstallationRender stores imgBytes as the installation's image, split into chunks as a
+// scheduled render would be, and returns the chunks when there is more than one.
+func (s *Server) saveInstallationRender(ctx context.Context, device *data.Device, app *data.App, imgBytes []byte) ([]chunker.RenderChunk, error) {
+	var chunks []chunker.RenderChunk
+	if maxChunkSize := s.GetMaxChunkSizeForDevice(device); maxChunkSize > 0 && len(imgBytes) > maxChunkSize {
+		targetDurationMs := device.GetEffectiveDwellTime(app) * 1000
+		if app.ShowFullAnimation != nil && *app.ShowFullAnimation {
+			targetDurationMs = 0
+		}
+		splitChunks, err := chunker.SplitWebPBytesIntoChunks(imgBytes, maxChunkSize, s.GetMaxChunkDurationForDevice(device), targetDurationMs)
+		if err == nil && len(splitChunks) > 1 {
+			chunks = splitChunks
+		}
+	}
+
+	if len(chunks) > 1 {
+		if err := s.saveAppChunks(device.ID, app, chunks); err != nil {
+			return nil, err
+		}
+	} else {
+		s.cleanupAppChunks(device.ID, app)
+		if err := s.writeDeviceImage(device.ID, appWebpName(app), imgBytes); err != nil {
+			return nil, err
+		}
+	}
+
+	// A sequence of the replaced chunks that is still playing over HTTP would continue with
+	// chunks of the new render, so end it.
+	s.deviceChunkMu.Lock()
+	if s.deviceCurrentChunkApp[device.ID] == app.Iname {
+		delete(s.deviceCurrentChunkApp, device.ID)
+		delete(s.deviceChunkIndices, device.ID)
+	}
+	s.deviceChunkMu.Unlock()
+
+	return chunks, nil
 }
 
 func (s *Server) savePushedImage(deviceID, installID, coalesceID string, imgData []byte) error {

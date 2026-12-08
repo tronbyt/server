@@ -1496,7 +1496,7 @@ func TestProcessInstallationPush_ChunksOverHTTP(t *testing.T) {
 	app := &data.App{DeviceID: "chunkdevice", Iname: "100", Name: "anim", Enabled: true, Path: &appPath}
 	device := &data.Device{ID: "chunkdevice", Username: "testuser", DefaultInterval: 15, Apps: []*data.App{app}}
 
-	require.NoError(t, s.processInstallationPush(device, app, "", false, rawWebP))
+	require.NoError(t, s.processInstallationPush(ctx, device, app, "", false, rawWebP))
 	assert.False(t, s.hasEphemeralPushed(device.ID), "a multi-chunk push must not fall back to a single queued chunk")
 
 	chunks := s.getAppChunks(device.ID, app)

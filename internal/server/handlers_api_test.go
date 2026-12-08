@@ -757,6 +757,25 @@ func TestHandlePushAppRegularInstallationBackground(t *testing.T) {
 	assert.NotEmpty(t, imgBytes)
 }
 
+// TestHandlePushAppRegularInstallationRefreshState verifies that a background push ends an
+// HTTP chunk sequence of the replaced render.
+func TestHandlePushAppRegularInstallationRefreshState(t *testing.T) {
+	s := newTestServerAPI(t)
+	deviceID := "testdevice"
+	app := createColorInstallation(t, s, "100")
+	s.deviceCurrentChunkApp[deviceID] = app.Iname
+	s.deviceChunkIndices[deviceID] = 1
+
+	body, _ := json.Marshal(PushAppData{InstallationID: app.Iname, Background: true})
+	req := newAPIRequest("POST", fmt.Sprintf("/v0/devices/%s/push_app", deviceID), "device_api_key", body)
+	rr := httptest.NewRecorder()
+	s.ServeHTTP(rr, req)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+
+	assert.NotContains(t, s.deviceCurrentChunkApp, deviceID, "the replaced render's chunk sequence must end")
+	assert.NotContains(t, s.deviceChunkIndices, deviceID)
+}
+
 // TestHandlePushAppRegularInstallationEmptyConfig verifies that an explicit empty config is
 // a one-off render, not the installation's saved config, so it isn't saved to the installation.
 func TestHandlePushAppRegularInstallationEmptyConfig(t *testing.T) {
