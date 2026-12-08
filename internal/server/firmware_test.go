@@ -612,19 +612,27 @@ func TestUpdateFirmwareBinariesPrunesOldReleases(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(name), 0644))
 		}
 	}
-	for _, version := range []string{"v1.0.0", "v1.1.0", "v1.2.0", "v1.3.0", "v1.4.0", "v1.5.0", "v1.6.0", "alpha"} {
+	for _, version := range []string{"v0.9.0", "v1.0.0", "v1.1.0", "v1.2.0", "v1.3.0", "v1.4.0", "v1.5.0", "v1.6.0", "alpha"} {
 		writeFiles(version, "tidbyt-gen1.bin", "release.json", "release-firmware-esp32.json")
 	}
-	writeFiles("v1.0.0", "tronberry", "release-tronberry.json")
+	writeFiles("v1.0.0", "tidbyt-gen2.bin")
+	writeFiles("v1.1.0", "tronberry", "release-tronberry.json")
 
 	require.NoError(t, s.UpdateFirmwareBinaries(FirmwareReleasesAtStartup))
 
-	assert.NoDirExists(t, filepath.Join(releasesDir, "v1.1.0"))
+	// The newest five releases holding tidbyt-gen1.bin keep it.
 	for _, version := range []string{"v1.2.0", "v1.3.0", "v1.4.0", "v1.5.0", "v1.6.0", "alpha"} {
 		assert.FileExists(t, filepath.Join(releasesDir, version, "tidbyt-gen1.bin"))
 	}
+	// A release left with only metadata is removed.
+	assert.NoDirExists(t, filepath.Join(releasesDir, "v0.9.0"))
+	// The only release holding tidbyt-gen2.bin keeps it.
 	assert.NoFileExists(t, filepath.Join(releasesDir, "v1.0.0", "tidbyt-gen1.bin"))
-	assert.NoFileExists(t, filepath.Join(releasesDir, "v1.0.0", "release-firmware-esp32.json"))
-	assert.FileExists(t, filepath.Join(releasesDir, "v1.0.0", "tronberry"))
-	assert.FileExists(t, filepath.Join(releasesDir, "v1.0.0", "release-tronberry.json"))
+	assert.FileExists(t, filepath.Join(releasesDir, "v1.0.0", "tidbyt-gen2.bin"))
+	assert.FileExists(t, filepath.Join(releasesDir, "v1.0.0", "release-firmware-esp32.json"))
+	// A release shared with Tronberry keeps its Tronberry files.
+	assert.NoFileExists(t, filepath.Join(releasesDir, "v1.1.0", "tidbyt-gen1.bin"))
+	assert.NoFileExists(t, filepath.Join(releasesDir, "v1.1.0", "release-firmware-esp32.json"))
+	assert.FileExists(t, filepath.Join(releasesDir, "v1.1.0", "tronberry"))
+	assert.FileExists(t, filepath.Join(releasesDir, "v1.1.0", "release-tronberry.json"))
 }

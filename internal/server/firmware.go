@@ -143,10 +143,6 @@ func firmwareDownloadHTTPClient(token string, timeout time.Duration) *http.Clien
 	}
 }
 
-// UpdateFirmwareBinaries downloads firmware binaries for the most recent
-// maxReleases releases. Asset downloads use the public browser download URL,
-// which does not count against the GitHub API rate limit; the API asset URL is
-// only used as a fallback for private repositories.
 func parseOwnerRepo(repoURL string, defaultOwner, defaultRepo string) (string, string) {
 	if repoURL == "" {
 		return defaultOwner, defaultRepo
@@ -451,55 +447,65 @@ func (s *Server) downloadReleasesFromRepo(repoURL string, defaultOwner, defaultR
 	return nil
 }
 
-// pruneFirmwareReleases removes one repository's firmware from all but the
-// newest keep semver release directories that hold any of its files. Its
-// files are the local names in mapping and release-<defaultRepo>.json. A
-// directory left holding nothing but release.json is removed. Directories
-// with non-semver tags, such as alpha, are not touched.
+// pruneFirmwareReleases keeps each firmware file named in mapping in only the
+// newest keep semver release directories that hold that file, so a device
+// type keeps its newest binaries even when newer releases lack them. Once a
+// directory holds none of the files in mapping, release-<defaultRepo>.json is
+// removed from it, and the directory is removed if only release metadata is
+// left. Directories with non-semver tags, such as alpha, are not touched.
 func pruneFirmwareReleases(releasesDir, defaultRepo string, mapping map[string]string, keep int) {
 	entries, err := os.ReadDir(releasesDir)
 	if err != nil {
 		return
 	}
-
-	repoFiles := []string{fmt.Sprintf("release-%s.json", defaultRepo)}
-	for _, localName := range mapping {
-		repoFiles = append(repoFiles, localName)
-	}
-
 	var versions []string
 	for _, entry := range entries {
-		if !entry.IsDir() || !semver.IsValid(entry.Name()) {
-			continue
+		if entry.IsDir() && semver.IsValid(entry.Name()) {
+			versions = append(versions, entry.Name())
 		}
-		for _, name := range mapping {
-			if _, err := os.Stat(filepath.Join(releasesDir, entry.Name(), name)); err == nil {
-				versions = append(versions, entry.Name())
-				break
-			}
-		}
-	}
-	if len(versions) <= keep {
-		return
 	}
 	slices.SortFunc(versions, compareFirmwareVersionDesc)
 
-	for _, version := range versions[keep:] {
+	kept := make(map[string]int, len(mapping))
+	for _, version := range versions {
 		versionDir := filepath.Join(releasesDir, version)
-		slog.Info("Removing old firmware release", "repo", defaultRepo, "version", version)
-		for _, name := range repoFiles {
-			if err := os.Remove(filepath.Join(versionDir, name)); err != nil && !os.IsNotExist(err) {
-				slog.Warn("Failed to remove old firmware file", "version", version, "file", name, "error", err)
+		holdsFirmware := false
+		for _, name := range mapping {
+			path := filepath.Join(versionDir, name)
+			if _, err := os.Stat(path); err != nil {
+				continue
 			}
+			if kept[name] < keep {
+				kept[name]++
+				holdsFirmware = true
+				continue
+			}
+			slog.Info("Removing old firmware file", "version", version, "file", name)
+			if err := os.Remove(path); err != nil {
+				slog.Warn("Failed to remove old firmware file", "version", version, "file", name, "error", err)
+				holdsFirmware = true
+			}
+		}
+		if holdsFirmware {
+			continue
+		}
+
+		if err := os.Remove(filepath.Join(versionDir, fmt.Sprintf("release-%s.json", defaultRepo))); err != nil && !os.IsNotExist(err) {
+			slog.Warn("Failed to remove old firmware release metadata", "version", version, "repo", defaultRepo, "error", err)
 		}
 		rest, err := os.ReadDir(versionDir)
 		if err != nil {
 			continue
 		}
-		if len(rest) == 0 || (len(rest) == 1 && rest[0].Name() == "release.json") {
-			if err := os.RemoveAll(versionDir); err != nil {
-				slog.Warn("Failed to remove old firmware release directory", "version", version, "error", err)
-			}
+		if slices.ContainsFunc(rest, func(e os.DirEntry) bool {
+			metadata, _ := filepath.Match("release*.json", e.Name())
+			return !metadata
+		}) {
+			continue
+		}
+		slog.Info("Removing old firmware release", "version", version)
+		if err := os.RemoveAll(versionDir); err != nil {
+			slog.Warn("Failed to remove old firmware release directory", "version", version, "error", err)
 		}
 	}
 }
