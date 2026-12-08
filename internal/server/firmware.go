@@ -143,10 +143,6 @@ func firmwareDownloadHTTPClient(token string, timeout time.Duration) *http.Clien
 	}
 }
 
-// UpdateFirmwareBinaries downloads firmware binaries for the most recent
-// maxReleases releases. Asset downloads use the public browser download URL,
-// which does not count against the GitHub API rate limit; the API asset URL is
-// only used as a fallback for private repositories.
 func parseOwnerRepo(repoURL string, defaultOwner, defaultRepo string) (string, string) {
 	if repoURL == "" {
 		return defaultOwner, defaultRepo
@@ -451,15 +447,81 @@ func (s *Server) downloadReleasesFromRepo(repoURL string, defaultOwner, defaultR
 	return nil
 }
 
+// pruneFirmwareReleases keeps each firmware file named in mapping in only the
+// newest keep semver release directories that hold that file, so a device
+// type keeps its newest binaries even when newer releases lack them. Once a
+// directory holds none of the files in mapping, release-<defaultRepo>.json is
+// removed from it, and the directory is removed if only release metadata is
+// left. Directories with non-semver tags, such as alpha, are not touched.
+func pruneFirmwareReleases(releasesDir, defaultRepo string, mapping map[string]string, keep int) {
+	entries, err := os.ReadDir(releasesDir)
+	if err != nil {
+		return
+	}
+	var versions []string
+	for _, entry := range entries {
+		if entry.IsDir() && semver.IsValid(entry.Name()) {
+			versions = append(versions, entry.Name())
+		}
+	}
+	slices.SortFunc(versions, compareFirmwareVersionDesc)
+
+	kept := make(map[string]int, len(mapping))
+	for _, version := range versions {
+		versionDir := filepath.Join(releasesDir, version)
+		holdsFirmware := false
+		for _, name := range mapping {
+			path := filepath.Join(versionDir, name)
+			if _, err := os.Stat(path); err != nil {
+				continue
+			}
+			if kept[name] < keep {
+				kept[name]++
+				holdsFirmware = true
+				continue
+			}
+			slog.Info("Removing old firmware file", "version", version, "file", name)
+			if err := os.Remove(path); err != nil {
+				slog.Warn("Failed to remove old firmware file", "version", version, "file", name, "error", err)
+				holdsFirmware = true
+			}
+		}
+		if holdsFirmware {
+			continue
+		}
+
+		if err := os.Remove(filepath.Join(versionDir, fmt.Sprintf("release-%s.json", defaultRepo))); err != nil && !os.IsNotExist(err) {
+			slog.Warn("Failed to remove old firmware release metadata", "version", version, "repo", defaultRepo, "error", err)
+		}
+		rest, err := os.ReadDir(versionDir)
+		if err != nil {
+			continue
+		}
+		if slices.ContainsFunc(rest, func(e os.DirEntry) bool {
+			metadata, _ := filepath.Match("release*.json", e.Name())
+			return !metadata
+		}) {
+			continue
+		}
+		slog.Info("Removing old firmware release", "version", version)
+		if err := os.RemoveAll(versionDir); err != nil {
+			slog.Warn("Failed to remove old firmware release directory", "version", version, "error", err)
+		}
+	}
+}
+
 // UpdateFirmwareBinaries downloads firmware binaries for the most recent
 // maxReleases releases. Asset downloads use the public browser download URL,
 // which does not count against the GitHub API rate limit; the API asset URL is
 // only used as a fallback for private repositories.
+// Each repository's firmware is then kept in only the newest
+// [FirmwareReleasesToList] releases on disk.
 func (s *Server) UpdateFirmwareBinaries(maxReleases int) error {
 	s.firmwareUpdateMutex.Lock()
 	defer s.firmwareUpdateMutex.Unlock()
 
 	baseFirmwareDir := filepath.Join(s.DataDir, "firmware")
+	releasesDir := filepath.Join(baseFirmwareDir, "releases")
 
 	// Cleanup old custom firmware uploads
 	if files, err := os.ReadDir(baseFirmwareDir); err == nil {
@@ -514,6 +576,7 @@ func (s *Server) UpdateFirmwareBinaries(maxReleases int) error {
 		if espErr != nil {
 			slog.Error("Failed to update ESP32 firmware binaries", "error", espErr)
 		}
+		pruneFirmwareReleases(releasesDir, "firmware-esp32", espMapping, FirmwareReleasesToList)
 	}
 
 	// Mapping of asset names to local names for Tronberry (Raspberry Pi)
@@ -528,6 +591,7 @@ func (s *Server) UpdateFirmwareBinaries(maxReleases int) error {
 		if tbErr != nil {
 			slog.Error("Failed to update Tronberry firmware binaries", "error", tbErr)
 		}
+		pruneFirmwareReleases(releasesDir, "tronberry", tronberryMapping, FirmwareReleasesToList)
 	}
 
 	if espErr != nil && tbErr != nil {
