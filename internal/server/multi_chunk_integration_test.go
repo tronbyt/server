@@ -1471,3 +1471,41 @@ func TestPushImage_AutoChunking_Ephemeral(t *testing.T) {
 		}
 	}
 }
+
+// TestProcessInstallationPush_ChunksOverHTTP verifies that a multi-chunk push of a regular
+// installation, with no WebSocket subscriber, plays every chunk on the next HTTP polls.
+func TestProcessInstallationPush_ChunksOverHTTP(t *testing.T) {
+	s := newTestServerAPI(t)
+	ctx := context.Background()
+	s.Config.MaxChunkSizeESP = 2000
+
+	frames := make([]*image.RGBA, 40)
+	for i := range frames {
+		img := image.NewRGBA(image.Rect(0, 0, 64, 32))
+		for y := range 32 {
+			for x := range 64 {
+				img.SetRGBA(x, y, color.RGBA{R: uint8((x*5 + i*13) % 256), G: uint8((y*7 + i*17) % 256), B: uint8((x + y + i*23) % 256), A: 255})
+			}
+		}
+		frames[i] = img
+	}
+	rawWebP, err := chunker.EncodeFramesToWebP(frames, 50*time.Millisecond)
+	require.NoError(t, err)
+
+	appPath := "system-apps/apps/anim/anim.star"
+	app := &data.App{DeviceID: "chunkdevice", Iname: "100", Name: "anim", Enabled: true, Path: &appPath}
+	device := &data.Device{ID: "chunkdevice", Username: "testuser", DefaultInterval: 15, Apps: []*data.App{app}}
+
+	require.NoError(t, s.processInstallationPush(device, app, "", false, rawWebP))
+	assert.False(t, s.hasEphemeralPushed(device.ID), "a multi-chunk push must not fall back to a single queued chunk")
+
+	chunks := s.getAppChunks(device.ID, app)
+	require.GreaterOrEqual(t, len(chunks), 2)
+	for i := range 2 {
+		served, servedApp, _, err := s.GetNextAppImageHTTP(ctx, device, nil, "")
+		require.NoError(t, err)
+		require.NotNil(t, servedApp)
+		assert.Equal(t, app.Iname, servedApp.Iname)
+		assert.Equal(t, chunks[i].WebPBytes, served, "poll %d must serve chunk %d", i, i)
+	}
+}

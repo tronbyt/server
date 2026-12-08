@@ -418,9 +418,8 @@ func (s *Server) handlePushApp(w http.ResponseWriter, r *http.Request) {
 			!strings.HasPrefix(*existingApp.Path, "pushed:") {
 			appPath, appOwner = *existingApp.Path, device.Username
 		}
-		// A regular installation is already in the rotation: show it once instead of
-		// creating a "pushed:<id>" copy that would rotate with a frozen image and be
-		// re-sent from cache on later pushes.
+		// A regular installation is already in the rotation: don't create a "pushed:<id>"
+		// copy that would rotate with a frozen image and be re-sent from cache on later pushes.
 		if existingApp != nil && !existingApp.Pushed {
 			pushedID = ""
 		}
@@ -522,7 +521,15 @@ func (s *Server) handlePushApp(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if err := s.processPushedImage(r.Context(), device, pushedID, dataReq.CoalesceID, dataReq.Background, imgBytes); err != nil {
+	// A render of a regular installation with its saved config becomes the installation's
+	// own image; a one-off config must not end up in the rotation, so it is only shown once.
+	if existingApp != nil && !existingApp.Pushed &&
+		(len(dataReq.Config) == 0 || isConfigEqual(dataReq.Config, existingApp.Config)) {
+		err = s.processInstallationPush(device, existingApp, dataReq.CoalesceID, dataReq.Background, imgBytes)
+	} else {
+		err = s.processPushedImage(r.Context(), device, pushedID, dataReq.CoalesceID, dataReq.Background, imgBytes)
+	}
+	if err != nil {
 		http.Error(w, fmt.Sprintf("Failed to process pushed app: %v", err), http.StatusInternalServerError)
 		return
 	}
@@ -728,6 +735,57 @@ func (s *Server) processPushedImage(ctx context.Context, device *data.Device, in
 		}
 	}
 	return nil
+}
+
+// processInstallationPush saves a push's render as a regular installation's own image and,
+// unless it is a background push, shows it now. Background pushes only refresh the image
+// the installation shows on its next turn in the rotation, so they never interrupt the device.
+func (s *Server) processInstallationPush(device *data.Device, app *data.App, coalesceID string, background bool, imgBytes []byte) error {
+	var chunks []chunker.RenderChunk
+	if maxChunkSize := s.GetMaxChunkSizeForDevice(device); maxChunkSize > 0 && len(imgBytes) > maxChunkSize {
+		targetDurationMs := device.GetEffectiveDwellTime(app) * 1000
+		if app.ShowFullAnimation != nil && *app.ShowFullAnimation {
+			targetDurationMs = 0
+		}
+		splitChunks, err := chunker.SplitWebPBytesIntoChunks(imgBytes, maxChunkSize, s.GetMaxChunkDurationForDevice(device), targetDurationMs)
+		if err == nil && len(splitChunks) > 1 {
+			chunks = splitChunks
+		}
+	}
+
+	if len(chunks) > 1 {
+		if err := s.saveAppChunks(device.ID, app, chunks); err != nil {
+			return err
+		}
+	} else {
+		s.cleanupAppChunks(device.ID, app)
+		if err := s.writeDeviceImage(device.ID, appWebpName(app), imgBytes); err != nil {
+			return err
+		}
+	}
+	if background {
+		return nil
+	}
+
+	if len(chunks) <= 1 {
+		if s.Broadcaster.Notify(device.ID, imgBytes) {
+			return nil
+		}
+		return s.savePushedImage(device.ID, "", coalesceID, imgBytes)
+	}
+	if s.Broadcaster.Notify(device.ID, DevicePreviewMessage{App: app, Chunks: chunks}) {
+		return nil
+	}
+	// HTTP polling plays the installation's chunks in sequence from the next request on;
+	// rotation only does so for an installation that is enabled and scheduled.
+	if app.Enabled && IsAppScheduleActive(app, device) {
+		s.deviceChunkMu.Lock()
+		s.deviceCurrentChunkApp[device.ID] = app.Iname
+		s.deviceChunkIndices[device.ID] = 0
+		s.deviceChunkMu.Unlock()
+		return nil
+	}
+	return s.savePushedImage(device.ID, "", coalesceID, chunks[0].WebPBytes)
 }
 
 func (s *Server) savePushedImage(deviceID, installID, coalesceID string, imgData []byte) error {

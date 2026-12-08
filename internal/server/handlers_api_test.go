@@ -668,16 +668,10 @@ func TestHandlePushAppBackground(t *testing.T) {
 	}
 }
 
-// TestHandlePushAppRegularInstallation verifies that pushing a regular installation
-// by its iname shows it once without creating a "pushed:<id>" copy, so a later push
-// renders it again instead of re-sending a cached image.
-func TestHandlePushAppRegularInstallation(t *testing.T) {
-	s := newTestServerAPI(t)
-	ctx := context.Background()
-	apiKey := "device_api_key"
-	deviceID := "testdevice"
+// createColorInstallation adds a regular installation of the color app to the test device.
+func createColorInstallation(t *testing.T, s *Server, iname string) *data.App {
+	t.Helper()
 	appID := setupColorApp(t, s)
-
 	var appPath string
 	for _, app := range s.ListSystemApps() {
 		if app.ID == appID {
@@ -686,16 +680,28 @@ func TestHandlePushAppRegularInstallation(t *testing.T) {
 	}
 	require.NotEmpty(t, appPath)
 
-	const iname = "100"
-	regularApp := data.App{
-		DeviceID: deviceID,
+	app := data.App{
+		DeviceID: "testdevice",
 		Iname:    iname,
 		Name:     appID,
 		Enabled:  true,
 		Path:     &appPath,
 		Config:   map[string]any{"color": "#ff0000"},
 	}
-	require.NoError(t, gorm.G[data.App](s.DB).Create(ctx, &regularApp))
+	require.NoError(t, gorm.G[data.App](s.DB).Create(context.Background(), &app))
+	return &app
+}
+
+// TestHandlePushAppRegularInstallation verifies that pushing a regular installation
+// by its iname shows it once without creating a "pushed:<id>" copy, so a later push
+// renders it again instead of re-sending a cached image.
+func TestHandlePushAppRegularInstallation(t *testing.T) {
+	s := newTestServerAPI(t)
+	ctx := context.Background()
+	apiKey := "device_api_key"
+	deviceID := "testdevice"
+	const iname = "100"
+	createColorInstallation(t, s, iname)
 
 	ch := s.Broadcaster.Subscribe(deviceID)
 	defer s.Broadcaster.Unsubscribe(deviceID, ch)
@@ -721,6 +727,34 @@ func TestHandlePushAppRegularInstallation(t *testing.T) {
 
 	_, err = os.Stat(filepath.Join(s.DataDir, "webp", deviceID, "pushed", iname+".webp"))
 	assert.True(t, os.IsNotExist(err), "pushing a regular installation must not cache a pushed image")
+}
+
+// TestHandlePushAppRegularInstallationBackground verifies that a background push of a
+// regular installation refreshes the installation's own image without queueing an
+// image that the device would show on its next poll.
+func TestHandlePushAppRegularInstallationBackground(t *testing.T) {
+	s := newTestServerAPI(t)
+	deviceID := "testdevice"
+	app := createColorInstallation(t, s, "100")
+
+	ch := s.Broadcaster.Subscribe(deviceID)
+	defer s.Broadcaster.Unsubscribe(deviceID, ch)
+
+	body, _ := json.Marshal(PushAppData{InstallationID: app.Iname, Background: true})
+	req := newAPIRequest("POST", fmt.Sprintf("/v0/devices/%s/push_app", deviceID), "device_api_key", body)
+	rr := httptest.NewRecorder()
+	s.ServeHTTP(rr, req)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+
+	select {
+	case <-ch:
+		t.Error("background push must not notify the device broadcaster")
+	default:
+	}
+	assert.False(t, s.hasEphemeralPushed(deviceID), "background push must not queue an image for the next poll")
+	imgBytes, err := s.readDeviceImage(deviceID, appWebpName(app))
+	require.NoError(t, err, "background push must save the render as the installation's image")
+	assert.NotEmpty(t, imgBytes)
 }
 
 func TestHandleListInstallations(t *testing.T) {
