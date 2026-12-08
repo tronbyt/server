@@ -1518,7 +1518,8 @@ func TestProcessInstallationPush_ChunksOverHTTP(t *testing.T) {
 }
 
 // TestProcessInstallationPush_ChunksBehindQueuedImage verifies that a multi-chunk push of a
-// regular installation still shows when an image is already queued for HTTP polling.
+// regular installation plays all its chunks after an image already queued for HTTP polling,
+// even when another app is pinned.
 func TestProcessInstallationPush_ChunksBehindQueuedImage(t *testing.T) {
 	s := newTestServerAPI(t)
 	ctx := context.Background()
@@ -1526,7 +1527,9 @@ func TestProcessInstallationPush_ChunksBehindQueuedImage(t *testing.T) {
 
 	appPath := "system-apps/apps/anim/anim.star"
 	app := &data.App{DeviceID: "chunkdevice", Iname: "100", Name: "anim", Enabled: true, Path: &appPath}
-	device := &data.Device{ID: "chunkdevice", Username: "testuser", DefaultInterval: 15, Apps: []*data.App{app}}
+	pinnedPath := "pushed:pinned"
+	pinned := &data.App{DeviceID: "chunkdevice", Iname: "pinned", Name: "pinned", Enabled: true, Pushed: true, Path: &pinnedPath}
+	device := &data.Device{ID: "chunkdevice", Username: "testuser", DefaultInterval: 15, PinnedApp: &pinned.Iname, Apps: []*data.App{app, pinned}}
 	require.NoError(t, s.savePushedImage(device.ID, "", "", dummyChunkWebP1))
 
 	require.NoError(t, s.processInstallationPush(ctx, device, app, "", false, encodeOversizedAnimation(t)))
@@ -1536,7 +1539,11 @@ func TestProcessInstallationPush_ChunksBehindQueuedImage(t *testing.T) {
 	served, _, _, err := s.GetNextAppImageHTTP(ctx, device, nil, "")
 	require.NoError(t, err)
 	assert.Equal(t, dummyChunkWebP1, served, "the queued image must be served first")
-	served, _, _, err = s.GetNextAppImageHTTP(ctx, device, nil, "")
-	require.NoError(t, err)
-	assert.Equal(t, chunks[0].WebPBytes, served, "the push must be served after the queued image")
+	for i, chunk := range chunks {
+		served, servedApp, _, err := s.GetNextAppImageHTTP(ctx, device, nil, "")
+		require.NoError(t, err)
+		require.NotNil(t, servedApp)
+		assert.Equal(t, app.Iname, servedApp.Iname, "poll %d must serve the pushed installation", i)
+		assert.Equal(t, chunk.WebPBytes, served, "poll %d must serve chunk %d", i, i)
+	}
 }
