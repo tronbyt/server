@@ -524,7 +524,7 @@ func (s *Server) handlePushApp(w http.ResponseWriter, r *http.Request) {
 	// A render of a regular installation with its saved config becomes the installation's
 	// own image; a one-off config must not end up in the rotation, so it is only shown once.
 	if existingApp != nil && !existingApp.Pushed &&
-		(len(dataReq.Config) == 0 || isConfigEqual(dataReq.Config, existingApp.Config)) {
+		(dataReq.Config == nil || isConfigEqual(dataReq.Config, existingApp.Config)) {
 		err = s.processInstallationPush(device, existingApp, dataReq.CoalesceID, dataReq.Background, imgBytes)
 	} else {
 		err = s.processPushedImage(r.Context(), device, pushedID, dataReq.CoalesceID, dataReq.Background, imgBytes)

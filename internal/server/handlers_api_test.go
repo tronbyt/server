@@ -757,6 +757,24 @@ func TestHandlePushAppRegularInstallationBackground(t *testing.T) {
 	assert.NotEmpty(t, imgBytes)
 }
 
+// TestHandlePushAppRegularInstallationEmptyConfig verifies that an explicit empty config is
+// a one-off render, not the installation's saved config, so it isn't saved to the installation.
+func TestHandlePushAppRegularInstallationEmptyConfig(t *testing.T) {
+	s := newTestServerAPI(t)
+	deviceID := "testdevice"
+	app := createColorInstallation(t, s, "100")
+
+	body, _ := json.Marshal(PushAppData{InstallationID: app.Iname, Config: map[string]any{}})
+	req := newAPIRequest("POST", fmt.Sprintf("/v0/devices/%s/push_app", deviceID), "device_api_key", body)
+	rr := httptest.NewRecorder()
+	s.ServeHTTP(rr, req)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+
+	assert.True(t, s.hasEphemeralPushed(deviceID), "a one-off render must be shown once")
+	_, err := s.readDeviceImage(deviceID, appWebpName(app))
+	assert.True(t, os.IsNotExist(err), "a one-off render must not be saved as the installation's image")
+}
+
 func TestHandleListInstallations(t *testing.T) {
 	s := newTestServerAPI(t)
 	apiKey := "test_api_key"
