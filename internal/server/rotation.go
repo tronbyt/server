@@ -67,8 +67,8 @@ func (s *Server) GetNextAppImageHTTP(ctx context.Context, device *data.Device, u
 			if len(chunks) > 1 && currIdx < len(chunks) {
 				chunk := chunks[currIdx]
 				if maxChunkSize > 0 && len(chunk.WebPBytes) > maxChunkSize {
+					// The reset below ends the sequence.
 					slog.Warn("HTTP chunk exceeds device max buffer size, aborting multi-chunk sequence", "device", device.ID, "app", activeApp.Iname, "chunk_size", len(chunk.WebPBytes), "max", maxChunkSize)
-					s.replaceChunkPlayback(device.ID, playback, "", 0)
 				} else {
 					dwell := max(1, chunk.DurationMs/1000)
 
