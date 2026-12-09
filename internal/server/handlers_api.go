@@ -818,11 +818,17 @@ func (s *Server) saveInstallationRender(device *data.Device, app *data.App, imgB
 // recordInstallationRender records a push's render as a successful scheduled render would,
 // so rotation shows it instead of skipping an installation whose last render was empty or
 // rendering an overdue one again right away, and pins an AutoPin installation as one does.
+// A zero LastRender asks for a new render (e.g. after a night or dim mode change, possibly
+// during the push's render), so it is kept and the next turn renders the installation.
 func (s *Server) recordInstallationRender(ctx context.Context, device *data.Device, user *data.User, app *data.App, renderedAt time.Time) {
 	renderState := data.App{LastRender: renderedAt, LastSuccessfulRender: &renderedAt, EmptyLastRender: false}
-	if _, err := gorm.G[data.App](s.DB).Where("id = ?", app.ID).
-		Select("LastRender", "LastSuccessfulRender", "EmptyLastRender").Updates(ctx, renderState); err != nil {
+	rowsAffected, err := gorm.G[data.App](s.DB).Where("id = ? AND last_render <> ?", app.ID, time.Time{}).
+		Select("LastRender", "LastSuccessfulRender", "EmptyLastRender").Updates(ctx, renderState)
+	if err != nil {
 		slog.Error("Failed to record pushed render", "app", app.Iname, "error", err)
+		return
+	}
+	if rowsAffected == 0 {
 		return
 	}
 	app.LastRender, app.LastSuccessfulRender, app.EmptyLastRender = renderedAt, &renderedAt, false
