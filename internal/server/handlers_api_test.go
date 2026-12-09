@@ -788,6 +788,25 @@ func TestHandlePushAppRegularInstallationRefreshState(t *testing.T) {
 	assert.WithinDuration(t, time.Now(), *saved.LastSuccessfulRender, time.Minute)
 }
 
+// TestProcessInstallationPushRecordsRenderStart verifies that a push records its render at
+// the time rendering started, which selected its filters, so a night or dim mode change
+// during the render still triggers a new render.
+func TestProcessInstallationPushRecordsRenderStart(t *testing.T) {
+	s := newTestServerAPI(t)
+	ctx := context.Background()
+	app := createColorInstallation(t, s, "100")
+	device, err := gorm.G[data.Device](s.DB).Where("id = ?", "testdevice").First(ctx)
+	require.NoError(t, err)
+	renderedAt := time.Now().Add(-time.Minute)
+
+	push := installationPush{image: dummyChunkWebP1, renderedAt: renderedAt, background: true}
+	require.NoError(t, s.processInstallationPush(ctx, &device, app, push))
+
+	saved, err := gorm.G[data.App](s.DB).Where("id = ?", app.ID).First(ctx)
+	require.NoError(t, err)
+	assert.WithinDuration(t, renderedAt, saved.LastRender, time.Second, "the render must be recorded at its start")
+}
+
 // TestHandlePushAppRegularInstallationEmptyConfig verifies that an explicit empty config is
 // a one-off render, not the installation's saved config, so it isn't saved to the installation.
 func TestHandlePushAppRegularInstallationEmptyConfig(t *testing.T) {

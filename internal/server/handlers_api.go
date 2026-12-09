@@ -501,6 +501,8 @@ func (s *Server) handlePushApp(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = src.Close() }()
 
+	// Rendering picks its filters for this time, so it is what the render is recorded at.
+	renderedAt := time.Now()
 	imgBytes, _, err := s.RenderApp(r.Context(), device, existingApp, src, dataReq.Config)
 	if err != nil {
 		slog.Error("Failed to render app", "error", err)
@@ -527,7 +529,8 @@ func (s *Server) handlePushApp(w http.ResponseWriter, r *http.Request) {
 	// own image; a one-off config must not end up in the rotation, so it is only shown once.
 	if existingApp != nil && !existingApp.Pushed &&
 		(dataReq.Config == nil || isConfigEqual(dataReq.Config, existingApp.Config)) {
-		err = s.processInstallationPush(r.Context(), device, existingApp, dataReq.CoalesceID, dataReq.Background, imgBytes)
+		push := installationPush{image: imgBytes, renderedAt: renderedAt, coalesceID: dataReq.CoalesceID, background: dataReq.Background}
+		err = s.processInstallationPush(r.Context(), device, existingApp, push)
 	} else {
 		err = s.processPushedImage(r.Context(), device, pushedID, dataReq.CoalesceID, dataReq.Background, imgBytes)
 	}
@@ -739,14 +742,28 @@ func (s *Server) processPushedImage(ctx context.Context, device *data.Device, in
 	return nil
 }
 
+// installationPush is a push's render of a regular installation.
+type installationPush struct {
+	image []byte
+	// renderedAt is when rendering started, which selected the filters the render used.
+	renderedAt time.Time
+	coalesceID string
+	background bool
+}
+
 // processInstallationPush saves a push's render as a regular installation's own image and,
 // unless it is a background push, shows it now. Background pushes only refresh the image
 // the installation shows on its next turn in the rotation, so they never interrupt the device.
-func (s *Server) processInstallationPush(ctx context.Context, device *data.Device, app *data.App, coalesceID string, background bool, imgBytes []byte) error {
-	chunks, err := s.saveInstallationRender(ctx, device, app, imgBytes)
-	if err != nil || background {
+func (s *Server) processInstallationPush(ctx context.Context, device *data.Device, app *data.App, push installationPush) error {
+	chunks, err := s.saveInstallationRender(device, app, push.image)
+	if err != nil {
 		return err
 	}
+	s.recordInstallationRender(ctx, app, push.renderedAt)
+	if push.background {
+		return nil
+	}
+	imgBytes, coalesceID := push.image, push.coalesceID
 
 	if len(chunks) <= 1 {
 		if s.Broadcaster.Notify(device.ID, imgBytes) {
@@ -768,7 +785,7 @@ func (s *Server) processInstallationPush(ctx context.Context, device *data.Devic
 
 // saveInstallationRender stores imgBytes as the installation's image, split into chunks as a
 // scheduled render would be, and returns the chunks when there is more than one.
-func (s *Server) saveInstallationRender(ctx context.Context, device *data.Device, app *data.App, imgBytes []byte) ([]chunker.RenderChunk, error) {
+func (s *Server) saveInstallationRender(device *data.Device, app *data.App, imgBytes []byte) ([]chunker.RenderChunk, error) {
 	var chunks []chunker.RenderChunk
 	if maxChunkSize := s.GetMaxChunkSizeForDevice(device); maxChunkSize > 0 && len(imgBytes) > maxChunkSize {
 		targetDurationMs := device.GetEffectiveDwellTime(app) * 1000
@@ -795,18 +812,20 @@ func (s *Server) saveInstallationRender(ctx context.Context, device *data.Device
 	// A sequence of the replaced chunks that is still playing over HTTP would continue with
 	// chunks of the new render, so end it.
 	s.endChunkPlaybackOf(device.ID, app.Iname)
+	return chunks, nil
+}
 
-	// Record the render as a scheduled one would, so rotation shows it instead of skipping an
-	// installation whose last render was empty or rendering an overdue one again right away.
-	now := time.Now()
-	renderState := data.App{LastRender: now, LastSuccessfulRender: &now, EmptyLastRender: false}
+// recordInstallationRender records a push's render as a successful scheduled render would,
+// so rotation shows it instead of skipping an installation whose last render was empty or
+// rendering an overdue one again right away.
+func (s *Server) recordInstallationRender(ctx context.Context, app *data.App, renderedAt time.Time) {
+	renderState := data.App{LastRender: renderedAt, LastSuccessfulRender: &renderedAt, EmptyLastRender: false}
 	if _, err := gorm.G[data.App](s.DB).Where("id = ?", app.ID).
 		Select("LastRender", "LastSuccessfulRender", "EmptyLastRender").Updates(ctx, renderState); err != nil {
 		slog.Error("Failed to record pushed render", "app", app.Iname, "error", err)
-	} else {
-		app.LastRender, app.LastSuccessfulRender, app.EmptyLastRender = now, &now, false
+		return
 	}
-	return chunks, nil
+	app.LastRender, app.LastSuccessfulRender, app.EmptyLastRender = renderedAt, &renderedAt, false
 }
 
 func (s *Server) savePushedImage(deviceID, installID, coalesceID string, imgData []byte) error {
