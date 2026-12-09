@@ -36,11 +36,15 @@ func (s *Server) hasEphemeralPushed(deviceID string) bool {
 // with custom dwell times).
 // Returns (imgData, app, dwellSecs, error).
 func (s *Server) GetNextAppImageHTTP(ctx context.Context, device *data.Device, user *data.User, baseURL string) ([]byte, *data.App, int, error) {
-	// If an ephemeral pushed image is waiting, reset any chunk tracking and serve it immediately.
+	// If an ephemeral pushed image is waiting, end any chunk sequence in progress and serve it
+	// immediately. A sequence still at chunk 0 was armed by a push and hasn't started, so it
+	// is kept to play after the queued images.
 	if s.hasEphemeralPushed(device.ID) {
 		s.deviceChunkMu.Lock()
-		delete(s.deviceCurrentChunkApp, device.ID)
-		delete(s.deviceChunkIndices, device.ID)
+		if s.deviceChunkIndices[device.ID] != 0 {
+			delete(s.deviceCurrentChunkApp, device.ID)
+			delete(s.deviceChunkIndices, device.ID)
+		}
 		s.deviceChunkMu.Unlock()
 
 		imgData, app, err := s.GetNextAppImage(ctx, device, user, baseURL)

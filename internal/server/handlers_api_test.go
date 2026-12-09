@@ -668,6 +668,139 @@ func TestHandlePushAppBackground(t *testing.T) {
 	}
 }
 
+// createColorInstallation adds a regular installation of the color app to the test device.
+func createColorInstallation(t *testing.T, s *Server, iname string) *data.App {
+	t.Helper()
+	appID := setupColorApp(t, s)
+	var appPath string
+	for _, app := range s.ListSystemApps() {
+		if app.ID == appID {
+			appPath = app.Path
+		}
+	}
+	require.NotEmpty(t, appPath)
+
+	app := data.App{
+		DeviceID: "testdevice",
+		Iname:    iname,
+		Name:     appID,
+		Enabled:  true,
+		Path:     &appPath,
+		Config:   map[string]any{"color": "#ff0000"},
+	}
+	require.NoError(t, gorm.G[data.App](s.DB).Create(context.Background(), &app))
+	return &app
+}
+
+// TestHandlePushAppRegularInstallation verifies that pushing a regular installation
+// by its iname shows it once without creating a "pushed:<id>" copy, so a later push
+// renders it again instead of re-sending a cached image.
+func TestHandlePushAppRegularInstallation(t *testing.T) {
+	s := newTestServerAPI(t)
+	ctx := context.Background()
+	apiKey := "device_api_key"
+	deviceID := "testdevice"
+	const iname = "100"
+	createColorInstallation(t, s, iname)
+
+	ch := s.Broadcaster.Subscribe(deviceID)
+	defer s.Broadcaster.Unsubscribe(deviceID, ch)
+
+	for range 2 {
+		body, _ := json.Marshal(PushAppData{InstallationID: iname})
+		req := newAPIRequest("POST", fmt.Sprintf("/v0/devices/%s/push_app", deviceID), apiKey, body)
+		rr := httptest.NewRecorder()
+		s.ServeHTTP(rr, req)
+		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+		assert.Equal(t, "App pushed.", rr.Body.String())
+
+		select {
+		case <-ch:
+		default:
+			t.Fatal("push must notify the device broadcaster")
+		}
+	}
+
+	count, err := gorm.G[data.App](s.DB).Where("device_id = ? AND pushed = ?", deviceID, true).Count(ctx, "*")
+	require.NoError(t, err)
+	assert.Zero(t, count, "pushing a regular installation must not create a pushed installation")
+
+	_, err = os.Stat(filepath.Join(s.DataDir, "webp", deviceID, "pushed", iname+".webp"))
+	assert.True(t, os.IsNotExist(err), "pushing a regular installation must not cache a pushed image")
+}
+
+// TestHandlePushAppRegularInstallationBackground verifies that a background push of a
+// regular installation refreshes the installation's own image without queueing an
+// image that the device would show on its next poll.
+func TestHandlePushAppRegularInstallationBackground(t *testing.T) {
+	s := newTestServerAPI(t)
+	deviceID := "testdevice"
+	app := createColorInstallation(t, s, "100")
+
+	ch := s.Broadcaster.Subscribe(deviceID)
+	defer s.Broadcaster.Unsubscribe(deviceID, ch)
+
+	body, _ := json.Marshal(PushAppData{InstallationID: app.Iname, Background: true})
+	req := newAPIRequest("POST", fmt.Sprintf("/v0/devices/%s/push_app", deviceID), "device_api_key", body)
+	rr := httptest.NewRecorder()
+	s.ServeHTTP(rr, req)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+
+	select {
+	case <-ch:
+		t.Error("background push must not notify the device broadcaster")
+	default:
+	}
+	assert.False(t, s.hasEphemeralPushed(deviceID), "background push must not queue an image for the next poll")
+	imgBytes, err := s.readDeviceImage(deviceID, appWebpName(app))
+	require.NoError(t, err, "background push must save the render as the installation's image")
+	assert.NotEmpty(t, imgBytes)
+}
+
+// TestHandlePushAppRegularInstallationRefreshState verifies that a background push ends an
+// HTTP chunk sequence of the replaced render and clears an empty last render, so rotation
+// shows the refreshed installation again.
+func TestHandlePushAppRegularInstallationRefreshState(t *testing.T) {
+	s := newTestServerAPI(t)
+	ctx := context.Background()
+	deviceID := "testdevice"
+	app := createColorInstallation(t, s, "100")
+	_, err := gorm.G[data.App](s.DB).Where("id = ?", app.ID).Select("EmptyLastRender").Updates(ctx, data.App{EmptyLastRender: true})
+	require.NoError(t, err)
+	s.deviceCurrentChunkApp[deviceID] = app.Iname
+	s.deviceChunkIndices[deviceID] = 1
+
+	body, _ := json.Marshal(PushAppData{InstallationID: app.Iname, Background: true})
+	req := newAPIRequest("POST", fmt.Sprintf("/v0/devices/%s/push_app", deviceID), "device_api_key", body)
+	rr := httptest.NewRecorder()
+	s.ServeHTTP(rr, req)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+
+	assert.NotContains(t, s.deviceCurrentChunkApp, deviceID, "the replaced render's chunk sequence must end")
+	assert.NotContains(t, s.deviceChunkIndices, deviceID)
+	saved, err := gorm.G[data.App](s.DB).Where("id = ?", app.ID).First(ctx)
+	require.NoError(t, err)
+	assert.False(t, saved.EmptyLastRender, "a successful push must clear the empty last render")
+}
+
+// TestHandlePushAppRegularInstallationEmptyConfig verifies that an explicit empty config is
+// a one-off render, not the installation's saved config, so it isn't saved to the installation.
+func TestHandlePushAppRegularInstallationEmptyConfig(t *testing.T) {
+	s := newTestServerAPI(t)
+	deviceID := "testdevice"
+	app := createColorInstallation(t, s, "100")
+
+	body, _ := json.Marshal(PushAppData{InstallationID: app.Iname, Config: map[string]any{}})
+	req := newAPIRequest("POST", fmt.Sprintf("/v0/devices/%s/push_app", deviceID), "device_api_key", body)
+	rr := httptest.NewRecorder()
+	s.ServeHTTP(rr, req)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+
+	assert.True(t, s.hasEphemeralPushed(deviceID), "a one-off render must be shown once")
+	_, err := s.readDeviceImage(deviceID, appWebpName(app))
+	assert.True(t, os.IsNotExist(err), "a one-off render must not be saved as the installation's image")
+}
+
 func TestHandleListInstallations(t *testing.T) {
 	s := newTestServerAPI(t)
 	apiKey := "test_api_key"
