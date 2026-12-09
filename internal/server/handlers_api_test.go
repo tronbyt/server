@@ -761,14 +761,15 @@ func TestHandlePushAppRegularInstallationBackground(t *testing.T) {
 }
 
 // TestHandlePushAppRegularInstallationRefreshState verifies that a background push ends an
-// HTTP chunk sequence of the replaced render and clears an empty last render, so rotation
-// shows the refreshed installation again.
+// HTTP chunk sequence of the replaced render and records a successful render, so rotation
+// shows the refreshed installation instead of skipping it or rendering it again right away.
 func TestHandlePushAppRegularInstallationRefreshState(t *testing.T) {
 	s := newTestServerAPI(t)
 	ctx := context.Background()
 	deviceID := "testdevice"
 	app := createColorInstallation(t, s, "100")
-	_, err := gorm.G[data.App](s.DB).Where("id = ?", app.ID).Select("EmptyLastRender").Updates(ctx, data.App{EmptyLastRender: true})
+	overdue := data.App{EmptyLastRender: true, UInterval: 60, LastRender: time.Now().Add(-2 * time.Hour)}
+	_, err := gorm.G[data.App](s.DB).Where("id = ?", app.ID).Select("EmptyLastRender", "UInterval", "LastRender").Updates(ctx, overdue)
 	require.NoError(t, err)
 	s.armChunkPlayback(deviceID, app.Iname, 1)
 
@@ -782,6 +783,9 @@ func TestHandlePushAppRegularInstallationRefreshState(t *testing.T) {
 	saved, err := gorm.G[data.App](s.DB).Where("id = ?", app.ID).First(ctx)
 	require.NoError(t, err)
 	assert.False(t, saved.EmptyLastRender, "a successful push must clear the empty last render")
+	assert.WithinDuration(t, time.Now(), saved.LastRender, time.Minute, "a successful push must record its render time")
+	require.NotNil(t, saved.LastSuccessfulRender)
+	assert.WithinDuration(t, time.Now(), *saved.LastSuccessfulRender, time.Minute)
 }
 
 // TestHandlePushAppRegularInstallationEmptyConfig verifies that an explicit empty config is

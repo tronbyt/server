@@ -796,13 +796,15 @@ func (s *Server) saveInstallationRender(ctx context.Context, device *data.Device
 	// chunks of the new render, so end it.
 	s.endChunkPlaybackOf(device.ID, app.Iname)
 
-	// Rotation skips an installation whose last render was empty, which this one isn't.
-	if app.EmptyLastRender {
-		if _, err := gorm.G[data.App](s.DB).Where("id = ?", app.ID).Select("EmptyLastRender").Updates(ctx, data.App{EmptyLastRender: false}); err != nil {
-			slog.Error("Failed to clear empty render state", "app", app.Iname, "error", err)
-		} else {
-			app.EmptyLastRender = false
-		}
+	// Record the render as a scheduled one would, so rotation shows it instead of skipping an
+	// installation whose last render was empty or rendering an overdue one again right away.
+	now := time.Now()
+	renderState := data.App{LastRender: now, LastSuccessfulRender: &now, EmptyLastRender: false}
+	if _, err := gorm.G[data.App](s.DB).Where("id = ?", app.ID).
+		Select("LastRender", "LastSuccessfulRender", "EmptyLastRender").Updates(ctx, renderState); err != nil {
+		slog.Error("Failed to record pushed render", "app", app.Iname, "error", err)
+	} else {
+		app.LastRender, app.LastSuccessfulRender, app.EmptyLastRender = now, &now, false
 	}
 	return chunks, nil
 }
