@@ -530,7 +530,7 @@ func (s *Server) handlePushApp(w http.ResponseWriter, r *http.Request) {
 	if existingApp != nil && !existingApp.Pushed &&
 		(dataReq.Config == nil || isConfigEqual(dataReq.Config, existingApp.Config)) {
 		push := installationPush{image: imgBytes, renderedAt: renderedAt, coalesceID: dataReq.CoalesceID, background: dataReq.Background}
-		err = s.processInstallationPush(r.Context(), device, existingApp, push)
+		err = s.processInstallationPush(r.Context(), device, user, existingApp, push)
 	} else {
 		err = s.processPushedImage(r.Context(), device, pushedID, dataReq.CoalesceID, dataReq.Background, imgBytes)
 	}
@@ -754,12 +754,12 @@ type installationPush struct {
 // processInstallationPush saves a push's render as a regular installation's own image and,
 // unless it is a background push, shows it now. Background pushes only refresh the image
 // the installation shows on its next turn in the rotation, so they never interrupt the device.
-func (s *Server) processInstallationPush(ctx context.Context, device *data.Device, app *data.App, push installationPush) error {
+func (s *Server) processInstallationPush(ctx context.Context, device *data.Device, user *data.User, app *data.App, push installationPush) error {
 	chunks, err := s.saveInstallationRender(device, app, push.image)
 	if err != nil {
 		return err
 	}
-	s.recordInstallationRender(ctx, app, push.renderedAt)
+	s.recordInstallationRender(ctx, device, user, app, push.renderedAt)
 	if push.background {
 		return nil
 	}
@@ -817,8 +817,8 @@ func (s *Server) saveInstallationRender(device *data.Device, app *data.App, imgB
 
 // recordInstallationRender records a push's render as a successful scheduled render would,
 // so rotation shows it instead of skipping an installation whose last render was empty or
-// rendering an overdue one again right away.
-func (s *Server) recordInstallationRender(ctx context.Context, app *data.App, renderedAt time.Time) {
+// rendering an overdue one again right away, and pins an AutoPin installation as one does.
+func (s *Server) recordInstallationRender(ctx context.Context, device *data.Device, user *data.User, app *data.App, renderedAt time.Time) {
 	renderState := data.App{LastRender: renderedAt, LastSuccessfulRender: &renderedAt, EmptyLastRender: false}
 	if _, err := gorm.G[data.App](s.DB).Where("id = ?", app.ID).
 		Select("LastRender", "LastSuccessfulRender", "EmptyLastRender").Updates(ctx, renderState); err != nil {
@@ -826,6 +826,9 @@ func (s *Server) recordInstallationRender(ctx context.Context, app *data.App, re
 		return
 	}
 	app.LastRender, app.LastSuccessfulRender, app.EmptyLastRender = renderedAt, &renderedAt, false
+	if app.AutoPin {
+		s.handleAutoPin(ctx, app, device, user, true)
+	}
 }
 
 func (s *Server) savePushedImage(deviceID, installID, coalesceID string, imgData []byte) error {

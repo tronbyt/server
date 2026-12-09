@@ -800,11 +800,33 @@ func TestProcessInstallationPushRecordsRenderStart(t *testing.T) {
 	renderedAt := time.Now().Add(-time.Minute)
 
 	push := installationPush{image: dummyChunkWebP1, renderedAt: renderedAt, background: true}
-	require.NoError(t, s.processInstallationPush(ctx, &device, app, push))
+	require.NoError(t, s.processInstallationPush(ctx, &device, nil, app, push))
 
 	saved, err := gorm.G[data.App](s.DB).Where("id = ?", app.ID).First(ctx)
 	require.NoError(t, err)
 	assert.WithinDuration(t, renderedAt, saved.LastRender, time.Second, "the render must be recorded at its start")
+}
+
+// TestHandlePushAppRegularInstallationAutoPin verifies that a successful push pins an AutoPin
+// installation, as the scheduled render it postpones would have.
+func TestHandlePushAppRegularInstallationAutoPin(t *testing.T) {
+	s := newTestServerAPI(t)
+	ctx := context.Background()
+	deviceID := "testdevice"
+	app := createColorInstallation(t, s, "100")
+	_, err := gorm.G[data.App](s.DB).Where("id = ?", app.ID).Select("AutoPin").Updates(ctx, data.App{AutoPin: true})
+	require.NoError(t, err)
+
+	body, _ := json.Marshal(PushAppData{InstallationID: app.Iname, Background: true})
+	req := newAPIRequest("POST", fmt.Sprintf("/v0/devices/%s/push_app", deviceID), "device_api_key", body)
+	rr := httptest.NewRecorder()
+	s.ServeHTTP(rr, req)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+
+	device, err := gorm.G[data.Device](s.DB).Where("id = ?", deviceID).First(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, device.PinnedApp, "a successful push must pin an AutoPin installation")
+	assert.Equal(t, app.Iname, *device.PinnedApp)
 }
 
 // TestHandlePushAppRegularInstallationEmptyConfig verifies that an explicit empty config is
