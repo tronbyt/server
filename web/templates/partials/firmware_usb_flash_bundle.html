@@ -145,6 +145,7 @@
         </div>
     </section>
 </form>
+{{/* These steps are also in the docs. Keep them in sync with docs/getting-started.md ("Initial flash (USB)") in https://github.com/tronbyt/docs. */}}
 <section class="settings-card firmware-path-inner">
     <div class="settings-card-header">
         <h2>{{ t .Localizer "Flashing Instructions" }}</h2>
@@ -170,6 +171,10 @@
         <li>{{ t .Localizer "Select your downloaded firmware file and click Program/Flash" }}</li>
         <li>{{ t .Localizer "Reboot the device if it doesn't restart automatically" }}</li>
     </ol>
+    <p>
+        <a href="https://tronbyt.com/getting-started/#initial-flash-usb"
+           target="_blank">{{ t .Localizer "See the Tronbyt documentation for more help with flashing" }}</a>
+    </p>
 </section>
 <section class="settings-card firmware-path-inner">
     <div class="settings-card-header">

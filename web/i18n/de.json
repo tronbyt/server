@@ -2225,6 +2225,9 @@
   "Reboot the device if it doesn't restart automatically": {
     "other": "Starten Sie das Gerät neu, falls es nicht automatisch neu startet"
   },
+  "See the Tronbyt documentation for more help with flashing": {
+    "other": "Weitere Hilfe zum Flashen finden Sie in der Tronbyt-Dokumentation"
+  },
   "Select your downloaded firmware file and click Program/Flash": {
     "other": "Wählen Sie Ihre heruntergeladene Firmware-Datei aus und klicken Sie auf \"Program/Flash\""
   },
