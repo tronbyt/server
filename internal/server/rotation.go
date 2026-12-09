@@ -40,12 +40,7 @@ func (s *Server) GetNextAppImageHTTP(ctx context.Context, device *data.Device, u
 	// immediately. A sequence still at chunk 0 was armed by a push and hasn't started, so it
 	// is kept to play after the queued images.
 	if s.hasEphemeralPushed(device.ID) {
-		s.deviceChunkMu.Lock()
-		if s.deviceChunkIndices[device.ID] != 0 {
-			delete(s.deviceCurrentChunkApp, device.ID)
-			delete(s.deviceChunkIndices, device.ID)
-		}
-		s.deviceChunkMu.Unlock()
+		s.endStartedChunkPlayback(device.ID)
 
 		imgData, app, err := s.GetNextAppImage(ctx, device, user, baseURL)
 		dwell := device.GetEffectiveDwellTime(app)
@@ -53,12 +48,10 @@ func (s *Server) GetNextAppImageHTTP(ctx context.Context, device *data.Device, u
 	}
 
 	// Check if this device is currently traversing chunks of an active multi-chunk app.
-	s.deviceChunkMu.Lock()
-	currIname, hasActive := s.deviceCurrentChunkApp[device.ID]
-	currIdx := s.deviceChunkIndices[device.ID]
-	s.deviceChunkMu.Unlock()
+	playback := s.currentChunkPlayback(device.ID)
+	currIname, currIdx := playback.iname, playback.index
 
-	if hasActive {
+	if currIname != "" {
 		// Find the active app in device.Apps
 		var activeApp *data.App
 		for _, a := range device.Apps {
@@ -75,23 +68,16 @@ func (s *Server) GetNextAppImageHTTP(ctx context.Context, device *data.Device, u
 				chunk := chunks[currIdx]
 				if maxChunkSize > 0 && len(chunk.WebPBytes) > maxChunkSize {
 					slog.Warn("HTTP chunk exceeds device max buffer size, aborting multi-chunk sequence", "device", device.ID, "app", activeApp.Iname, "chunk_size", len(chunk.WebPBytes), "max", maxChunkSize)
-					s.deviceChunkMu.Lock()
-					delete(s.deviceCurrentChunkApp, device.ID)
-					delete(s.deviceChunkIndices, device.ID)
-					s.deviceChunkMu.Unlock()
+					s.replaceChunkPlayback(device.ID, playback, "", 0)
 				} else {
 					dwell := max(1, chunk.DurationMs/1000)
 
-					s.deviceChunkMu.Lock()
-					nextIdx := currIdx + 1
-					if nextIdx >= len(chunks) {
+					if nextIdx := currIdx + 1; nextIdx >= len(chunks) {
 						// Last chunk reached; clear tracking so the next /next request rotates to the next app
-						delete(s.deviceCurrentChunkApp, device.ID)
-						delete(s.deviceChunkIndices, device.ID)
+						s.replaceChunkPlayback(device.ID, playback, "", 0)
 					} else {
-						s.deviceChunkIndices[device.ID] = nextIdx
+						s.replaceChunkPlayback(device.ID, playback, currIname, nextIdx)
 					}
-					s.deviceChunkMu.Unlock()
 
 					now := time.Now()
 					_, _ = gorm.G[data.Device](s.DB).Where("id = ?", device.ID).Select("LastSeen").Updates(ctx, data.Device{LastSeen: &now})
@@ -103,10 +89,9 @@ func (s *Server) GetNextAppImageHTTP(ctx context.Context, device *data.Device, u
 		}
 
 		// App missing, disabled, schedule inactive, or chunks invalid: reset tracking
-		s.deviceChunkMu.Lock()
-		delete(s.deviceCurrentChunkApp, device.ID)
-		delete(s.deviceChunkIndices, device.ID)
-		s.deviceChunkMu.Unlock()
+		if reset, ok := s.replaceChunkPlayback(device.ID, playback, "", 0); ok {
+			playback = reset
+		}
 	}
 
 	// Normal rotation to next app
@@ -118,10 +103,8 @@ func (s *Server) GetNextAppImageHTTP(ctx context.Context, device *data.Device, u
 
 	chunks := s.getAppChunks(device.ID, app)
 	if len(chunks) > 1 {
-		s.deviceChunkMu.Lock()
-		s.deviceCurrentChunkApp[device.ID] = app.Iname
-		s.deviceChunkIndices[device.ID] = 1 // chunk 0 is returned now; chunk 1 is next
-		s.deviceChunkMu.Unlock()
+		// Chunk 0 is returned now; chunk 1 is next.
+		s.replaceChunkPlayback(device.ID, playback, app.Iname, 1)
 		chunk0 := chunks[0]
 		dwell := max(1, chunk0.DurationMs/1000)
 		return chunk0.WebPBytes, app, dwell, nil

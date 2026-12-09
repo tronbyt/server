@@ -768,11 +768,10 @@ func TestMultiChunk_PushPreviewSavesChunksAndBroadcastsPreviewMessage(t *testing
 	chunk2Path := filepath.Join(webpDir, "Metaballs-meta_preview_chunk_2.webp")
 	assert.FileExists(t, chunk2Path)
 
-	// 4. deviceCurrentChunkApp must be tracked for HTTP /next playback
-	s.deviceChunkMu.Lock()
-	assert.Equal(t, app.Iname, s.deviceCurrentChunkApp[device.ID])
-	assert.Equal(t, 0, s.deviceChunkIndices[device.ID])
-	s.deviceChunkMu.Unlock()
+	// 4. The chunk sequence must be tracked for HTTP /next playback
+	playback := s.currentChunkPlayback(device.ID)
+	assert.Equal(t, app.Iname, playback.iname)
+	assert.Equal(t, 0, playback.index)
 }
 
 func TestMultiChunk_ConfigPreviewServesFullUninterruptedAnimation(t *testing.T) {

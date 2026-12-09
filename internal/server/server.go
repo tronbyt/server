@@ -87,8 +87,7 @@ type Server struct {
 	externalProvidersMu   sync.RWMutex
 	appChunksCache        map[string][]providers.RenderChunk
 	appChunksMu           sync.RWMutex
-	deviceChunkIndices    map[string]int
-	deviceCurrentChunkApp map[string]string
+	deviceChunkPlayback   map[string]chunkPlayback
 	deviceChunkMu         sync.Mutex
 	inFlightRenders       map[string]chan struct{}
 	renderPending         map[string]bool
@@ -186,8 +185,7 @@ func NewServer(db *gorm.DB, cfg *config.Settings) *Server {
 		PromGatherer:          prometheus.DefaultGatherer,
 		externalProviders:     make(map[string]providers.ExternalAppProvider),
 		appChunksCache:        make(map[string][]providers.RenderChunk),
-		deviceChunkIndices:    make(map[string]int),
-		deviceCurrentChunkApp: make(map[string]string),
+		deviceChunkPlayback:   make(map[string]chunkPlayback),
 		inFlightRenders:       make(map[string]chan struct{}),
 		renderPending:         make(map[string]bool),
 	}

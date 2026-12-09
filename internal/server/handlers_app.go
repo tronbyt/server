@@ -1263,12 +1263,7 @@ func (s *Server) handleConfigAppPost(w http.ResponseWriter, r *http.Request) {
 
 	// Invalidate chunk cache and current device chunk playback for this app
 	s.invalidateAppChunks(device.ID, app.Iname)
-	s.deviceChunkMu.Lock()
-	if s.deviceCurrentChunkApp[device.ID] == app.Iname {
-		delete(s.deviceCurrentChunkApp, device.ID)
-		delete(s.deviceChunkIndices, device.ID)
-	}
-	s.deviceChunkMu.Unlock()
+	s.endChunkPlaybackOf(device.ID, app.Iname)
 
 	// Force render by resetting LastRender before saving to DB
 	app.LastRender = time.Time{}
@@ -1679,10 +1674,7 @@ func (s *Server) handlePushPreview(w http.ResponseWriter, r *http.Request) {
 
 			// If multi-chunk and device is polling HTTP /next, set active chunk sequence
 			if len(chunks) > 1 {
-				s.deviceChunkMu.Lock()
-				s.deviceCurrentChunkApp[device.ID] = app.Iname
-				s.deviceChunkIndices[device.ID] = 0
-				s.deviceChunkMu.Unlock()
+				s.armChunkPlayback(device.ID, app.Iname, 0)
 			}
 		}
 
@@ -1806,12 +1798,7 @@ func (s *Server) handleDeleteApp(w http.ResponseWriter, r *http.Request) {
 
 	// Invalidate chunk cache and current device chunk playback for this app
 	s.invalidateAppChunks(device.ID, app.Iname)
-	s.deviceChunkMu.Lock()
-	if s.deviceCurrentChunkApp[device.ID] == app.Iname {
-		delete(s.deviceCurrentChunkApp, device.ID)
-		delete(s.deviceChunkIndices, device.ID)
-	}
-	s.deviceChunkMu.Unlock()
+	s.endChunkPlaybackOf(device.ID, app.Iname)
 
 	// Notify Dashboard
 	// We need the user to notify. GetUser(r) gets it from context.

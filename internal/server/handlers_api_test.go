@@ -767,8 +767,7 @@ func TestHandlePushAppRegularInstallationRefreshState(t *testing.T) {
 	app := createColorInstallation(t, s, "100")
 	_, err := gorm.G[data.App](s.DB).Where("id = ?", app.ID).Select("EmptyLastRender").Updates(ctx, data.App{EmptyLastRender: true})
 	require.NoError(t, err)
-	s.deviceCurrentChunkApp[deviceID] = app.Iname
-	s.deviceChunkIndices[deviceID] = 1
+	s.armChunkPlayback(deviceID, app.Iname, 1)
 
 	body, _ := json.Marshal(PushAppData{InstallationID: app.Iname, Background: true})
 	req := newAPIRequest("POST", fmt.Sprintf("/v0/devices/%s/push_app", deviceID), "device_api_key", body)
@@ -776,8 +775,7 @@ func TestHandlePushAppRegularInstallationRefreshState(t *testing.T) {
 	s.ServeHTTP(rr, req)
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 
-	assert.NotContains(t, s.deviceCurrentChunkApp, deviceID, "the replaced render's chunk sequence must end")
-	assert.NotContains(t, s.deviceChunkIndices, deviceID)
+	assert.Empty(t, s.currentChunkPlayback(deviceID).iname, "the replaced render's chunk sequence must end")
 	saved, err := gorm.G[data.App](s.DB).Where("id = ?", app.ID).First(ctx)
 	require.NoError(t, err)
 	assert.False(t, saved.EmptyLastRender, "a successful push must clear the empty last render")
