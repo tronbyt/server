@@ -856,6 +856,26 @@ func TestHandlePushAppRegularInstallationAutoPin(t *testing.T) {
 	assert.Equal(t, app.Iname, *device.PinnedApp)
 }
 
+// TestProcessInstallationPushDeletedInstallation verifies that a push doesn't pin an AutoPin
+// installation deleted during its render, which would replace the device's pin.
+func TestProcessInstallationPushDeletedInstallation(t *testing.T) {
+	s := newTestServerAPI(t)
+	ctx := context.Background()
+	app := createColorInstallation(t, s, "100")
+	app.AutoPin = true
+	_, err := gorm.G[data.App](s.DB).Where("id = ?", app.ID).Delete(ctx)
+	require.NoError(t, err)
+	device, err := gorm.G[data.Device](s.DB).Where("id = ?", "testdevice").First(ctx)
+	require.NoError(t, err)
+
+	push := installationPush{image: dummyChunkWebP1, renderedAt: time.Now(), background: true}
+	require.NoError(t, s.processInstallationPush(ctx, &device, nil, app, push))
+
+	saved, err := gorm.G[data.Device](s.DB).Where("id = ?", "testdevice").First(ctx)
+	require.NoError(t, err)
+	assert.Nil(t, saved.PinnedApp, "a deleted installation must not be pinned")
+}
+
 // TestHandlePushAppRegularInstallationEmptyConfig verifies that an explicit empty config is
 // a one-off render, not the installation's saved config, so it isn't saved to the installation.
 func TestHandlePushAppRegularInstallationEmptyConfig(t *testing.T) {
