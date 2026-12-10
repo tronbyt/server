@@ -1388,10 +1388,10 @@
         escaped = escaped.replace(/`([^`]+)`/g, '<code>$1</code>');
         escaped = escaped.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
         escaped = escaped.replace(/\*([^*]+)\*/g, '<em>$1</em>');
-        escaped = escaped.replace(/@([a-zA-Z0-9_-]+)/g, '<a href="https://github.com/$1" target="_blank" rel="noopener noreferrer">@$1</a>');
         escaped = escaped.replace(/https?:\/\/[^\s<]+/g, function(url) {
             return `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`;
         });
+        escaped = escaped.replace(/@([a-zA-Z0-9_-]+)/g, '<a href="https://github.com/$1" target="_blank" rel="noopener noreferrer">@$1</a>');
         return escaped;
     }
 
