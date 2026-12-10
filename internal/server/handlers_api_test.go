@@ -810,15 +810,17 @@ func TestProcessInstallationPushRecordsRenderStart(t *testing.T) {
 }
 
 // TestProcessInstallationPushKeepsRenderReset verifies that a push doesn't record its render
-// over a reset LastRender, such as a night or dim mode change makes during the push's render,
-// so the installation is rendered again with the new filters.
+// time over a reset LastRender, such as a night or dim mode change makes during the push's
+// render, so the installation is rendered again with the new filters, but still records that
+// it rendered successfully.
 func TestProcessInstallationPushKeepsRenderReset(t *testing.T) {
 	s := newTestServerAPI(t)
 	ctx := context.Background()
 	app := createColorInstallation(t, s, "100")
 	device, err := gorm.G[data.Device](s.DB).Where("id = ?", "testdevice").First(ctx)
 	require.NoError(t, err)
-	_, err = gorm.G[data.App](s.DB).Where("id = ?", app.ID).Update(ctx, "last_render", time.Time{})
+	_, err = gorm.G[data.App](s.DB).Where("id = ?", app.ID).Select("LastRender", "EmptyLastRender").
+		Updates(ctx, data.App{LastRender: time.Time{}, EmptyLastRender: true})
 	require.NoError(t, err)
 
 	push := installationPush{image: dummyChunkWebP1, renderedAt: time.Now(), background: true}
@@ -827,6 +829,9 @@ func TestProcessInstallationPushKeepsRenderReset(t *testing.T) {
 	saved, err := gorm.G[data.App](s.DB).Where("id = ?", app.ID).First(ctx)
 	require.NoError(t, err)
 	assert.True(t, saved.LastRender.IsZero(), "a reset LastRender must be kept")
+	assert.False(t, saved.EmptyLastRender, "the pushed render is not empty")
+	require.NotNil(t, saved.LastSuccessfulRender)
+	assert.WithinDuration(t, push.renderedAt, *saved.LastSuccessfulRender, time.Second)
 }
 
 // TestHandlePushAppRegularInstallationAutoPin verifies that a successful push pins an AutoPin

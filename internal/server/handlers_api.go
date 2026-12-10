@@ -821,19 +821,25 @@ func (s *Server) saveInstallationRender(device *data.Device, app *data.App, imgB
 // A zero LastRender asks for a new render (e.g. after a night or dim mode change, possibly
 // during the push's render), so it is kept and the next turn renders the installation.
 func (s *Server) recordInstallationRender(ctx context.Context, device *data.Device, user *data.User, app *data.App, renderedAt time.Time) {
-	renderState := data.App{LastRender: renderedAt, LastSuccessfulRender: &renderedAt, EmptyLastRender: false}
-	rowsAffected, err := gorm.G[data.App](s.DB).Where("id = ? AND last_render <> ?", app.ID, time.Time{}).
-		Select("LastRender", "LastSuccessfulRender", "EmptyLastRender").Updates(ctx, renderState)
-	if err != nil {
+	success := data.App{LastSuccessfulRender: &renderedAt, EmptyLastRender: false}
+	if _, err := gorm.G[data.App](s.DB).Where("id = ?", app.ID).
+		Select("LastSuccessfulRender", "EmptyLastRender").Updates(ctx, success); err != nil {
 		slog.Error("Failed to record pushed render", "app", app.Iname, "error", err)
 		return
 	}
-	if rowsAffected == 0 {
-		return
-	}
-	app.LastRender, app.LastSuccessfulRender, app.EmptyLastRender = renderedAt, &renderedAt, false
+	app.LastSuccessfulRender, app.EmptyLastRender = &renderedAt, false
 	if app.AutoPin {
 		s.handleAutoPin(ctx, app, device, user, true)
+	}
+
+	rowsAffected, err := gorm.G[data.App](s.DB).Where("id = ? AND last_render <> ?", app.ID, time.Time{}).
+		Update(ctx, "last_render", renderedAt)
+	if err != nil {
+		slog.Error("Failed to record pushed render time", "app", app.Iname, "error", err)
+		return
+	}
+	if rowsAffected > 0 {
+		app.LastRender = renderedAt
 	}
 }
 
