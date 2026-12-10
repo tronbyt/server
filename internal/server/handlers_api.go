@@ -760,10 +760,7 @@ func (s *Server) processInstallationPush(ctx context.Context, device *data.Devic
 	// HTTP polling plays the installation's chunks in sequence from the next request on;
 	// rotation only does so for an installation that is enabled and scheduled.
 	if app.Enabled && IsAppScheduleActive(app, device) {
-		s.deviceChunkMu.Lock()
-		s.deviceCurrentChunkApp[device.ID] = app.Iname
-		s.deviceChunkIndices[device.ID] = 0
-		s.deviceChunkMu.Unlock()
+		s.armChunkPlayback(device.ID, app.Iname, 0)
 		return nil
 	}
 	return s.savePushedImage(device.ID, "", coalesceID, chunks[0].WebPBytes)
@@ -797,12 +794,7 @@ func (s *Server) saveInstallationRender(ctx context.Context, device *data.Device
 
 	// A sequence of the replaced chunks that is still playing over HTTP would continue with
 	// chunks of the new render, so end it.
-	s.deviceChunkMu.Lock()
-	if s.deviceCurrentChunkApp[device.ID] == app.Iname {
-		delete(s.deviceCurrentChunkApp, device.ID)
-		delete(s.deviceChunkIndices, device.ID)
-	}
-	s.deviceChunkMu.Unlock()
+	s.endChunkPlaybackOf(device.ID, app.Iname)
 
 	// Rotation skips an installation whose last render was empty, which this one isn't.
 	if app.EmptyLastRender {
