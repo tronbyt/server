@@ -2225,6 +2225,9 @@
   "Reboot the device if it doesn't restart automatically": {
     "other": "Starten Sie das Gerät neu, falls es nicht automatisch neu startet"
   },
+  "See the Tronbyt documentation for more help with flashing": {
+    "other": "Weitere Hilfe zum Flashen finden Sie in der Tronbyt-Dokumentation"
+  },
   "Select your downloaded firmware file and click Program/Flash": {
     "other": "Wählen Sie Ihre heruntergeladene Firmware-Datei aus und klicken Sie auf \"Program/Flash\""
   },
@@ -2290,6 +2293,12 @@
   },
   "Startup Sound": {
     "other": "Startton"
+  },
+  "8MHz Pixel Clock": {
+    "other": "8-MHz-Pixeltakt"
+  },
+  "Runs the panel at a true 8MHz instead of 10MHz. Fixes red artifacts on some Tidbyt Gen 1 / Gen 2 panels. Requires reboot to take effect.": {
+    "other": "Betreibt das Panel mit echten 8 MHz statt 10 MHz. Behebt rote Artefakte bei einigen Tidbyt Gen 1 / Gen 2 Panels. Erfordert einen Neustart."
   },
   "Plays a short jingle on boot when the device starts up.": {
     "other": "Spielt beim Starten des Geräts einen kurzen Jingle ab."

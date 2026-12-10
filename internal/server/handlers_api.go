@@ -173,6 +173,7 @@ type DeviceInfo struct {
 	APMode             *bool   `json:"apMode,omitempty"`
 	PreferIPv6         *bool   `json:"preferIPv6,omitempty"`
 	SwapColors         *bool   `json:"swapColors,omitempty"`
+	Clock8MHz          *bool   `json:"clock8MHz,omitempty"`
 	ColorOrder         *string `json:"colorOrder,omitempty"`
 	DisableTouch       *bool   `json:"disableTouch,omitempty"`
 	TouchBeep          *bool   `json:"touchBeep,omitempty"`
@@ -199,6 +200,7 @@ func (s *Server) toDevicePayload(d *data.Device) DevicePayload {
 		APMode:             d.Info.APMode,
 		PreferIPv6:         d.Info.PreferIPv6,
 		SwapColors:         d.Info.SwapColors,
+		Clock8MHz:          d.Info.Clock8MHz,
 		ColorOrder:         d.Info.ColorOrder,
 		DisableTouch:       d.Info.DisableTouch,
 		TouchBeep:          d.Info.TouchBeep,
@@ -758,10 +760,7 @@ func (s *Server) processInstallationPush(ctx context.Context, device *data.Devic
 	// HTTP polling plays the installation's chunks in sequence from the next request on;
 	// rotation only does so for an installation that is enabled and scheduled.
 	if app.Enabled && IsAppScheduleActive(app, device) {
-		s.deviceChunkMu.Lock()
-		s.deviceCurrentChunkApp[device.ID] = app.Iname
-		s.deviceChunkIndices[device.ID] = 0
-		s.deviceChunkMu.Unlock()
+		s.armChunkPlayback(device.ID, app.Iname, 0)
 		return nil
 	}
 	return s.savePushedImage(device.ID, "", coalesceID, chunks[0].WebPBytes)
@@ -795,12 +794,7 @@ func (s *Server) saveInstallationRender(ctx context.Context, device *data.Device
 
 	// A sequence of the replaced chunks that is still playing over HTTP would continue with
 	// chunks of the new render, so end it.
-	s.deviceChunkMu.Lock()
-	if s.deviceCurrentChunkApp[device.ID] == app.Iname {
-		delete(s.deviceCurrentChunkApp, device.ID)
-		delete(s.deviceChunkIndices, device.ID)
-	}
-	s.deviceChunkMu.Unlock()
+	s.endChunkPlaybackOf(device.ID, app.Iname)
 
 	// Rotation skips an installation whose last render was empty, which this one isn't.
 	if app.EmptyLastRender {
@@ -1487,6 +1481,7 @@ type FirmwareSettingsUpdate struct {
 	PreferIPv6         *bool   `json:"preferIPv6"`
 	APMode             *bool   `json:"apMode"`
 	SwapColors         *bool   `json:"swapColors"`
+	Clock8MHz          *bool   `json:"clock8MHz"`
 	ColorOrder         *string `json:"colorOrder"`
 	DisableTouch       *bool   `json:"disableTouch"`
 	TouchBeep          *bool   `json:"touchBeep"`
@@ -1524,6 +1519,9 @@ func (s *Server) handleUpdateFirmwareSettingsAPI(w http.ResponseWriter, r *http.
 	}
 	if update.SwapColors != nil {
 		payload["swap_colors"] = *update.SwapColors
+	}
+	if update.Clock8MHz != nil {
+		payload["clock_8mhz"] = *update.Clock8MHz
 	}
 	if update.ColorOrder != nil {
 		order, ok := normalizeColorOrder(*update.ColorOrder)
