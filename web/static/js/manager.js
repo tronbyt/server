@@ -1936,7 +1936,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
       const recInterval = appItem.getAttribute('data-recommended-interval');
       const recInt = parseInt(recInterval, 10);
-      if (!isNaN(recInt) && recInt > 0) {
+      if (!isNaN(recInt) && recInt >= 0) {
         document.getElementById('uinterval').value = recInt;
       } else {
         document.getElementById('uinterval').value = 10;

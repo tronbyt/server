@@ -470,7 +470,7 @@ func (s *Server) handleCommunityAppInstallPost(w http.ResponseWriter, r *http.Re
 	}
 
 	uinterval := app.RecommendedInterval
-	if uinterval <= 0 {
+	if uinterval < 0 {
 		uinterval = 10
 	}
 

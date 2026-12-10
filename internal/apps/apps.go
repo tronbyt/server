@@ -73,6 +73,7 @@ func ListSystemApps(dataDir string) ([]AppMetadata, error) {
 		dirName := apps[i].ID // Capture directory name (initially set to ID)
 		appDir := filepath.Join(dataDir, "system-apps", "apps", dirName)
 
+		apps[i].RecommendedInterval = 10
 		loadManifest(appsRoot, path.Join(dirName, "manifest.yaml"), &apps[i].Manifest)
 
 		// Finalize paths and defaults

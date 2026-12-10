@@ -841,7 +841,7 @@ func (s *Server) getAppMetadata(ctx context.Context, owner, appPath string) *app
 	if err != nil {
 		return nil
 	}
-	var m apps.Manifest
+	m := apps.Manifest{RecommendedInterval: 10}
 	if err := yaml.Unmarshal(data, &m); err != nil {
 		slog.Debug("Failed to unmarshal manifest for fallback", "path", appPath, "error", err)
 		return nil
