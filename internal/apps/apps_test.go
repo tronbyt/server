@@ -176,3 +176,38 @@ func TestListUserAppsIgnoresInvalidManifest(t *testing.T) {
 		t.Fatalf("invalid manifest should leave defaults: %+v", apps)
 	}
 }
+
+func TestListSystemAppsRecommendedIntervalDefault(t *testing.T) {
+	tmpDir := t.TempDir()
+	appsRoot := filepath.Join(tmpDir, "system-apps", "apps")
+
+	writeApp := func(name, manifest string) {
+		dir := filepath.Join(appsRoot, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "manifest.yaml"), []byte(manifest), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writeApp("nointerval", "id: nointerval\nname: No Interval\n")
+	writeApp("clock", "id: clock\nname: Clock\nrecommendedInterval: 0\n")
+
+	found, err := ListSystemApps(tmpDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	byID := make(map[string]int)
+	for _, app := range found {
+		byID[app.ID] = app.RecommendedInterval
+	}
+
+	if got := byID["nointerval"]; got != 10 {
+		t.Errorf("missing recommendedInterval = %d, want 10", got)
+	}
+	if got := byID["clock"]; got != 0 {
+		t.Errorf("explicit recommendedInterval: 0 = %d, want 0", got)
+	}
+}

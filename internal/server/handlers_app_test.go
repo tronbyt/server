@@ -502,6 +502,39 @@ func TestHandleCommunityAppInstallPost(t *testing.T) {
 	assert.Equal(t, "system-apps/apps/solarbeams", *installed.Path)
 }
 
+func TestHandleCommunityAppInstallPostKeepsZeroRecommendedInterval(t *testing.T) {
+	s := newTestServer(t)
+	user := data.User{Username: "testuser"}
+	require.NoError(t, s.DB.Create(&user).Error)
+	device := data.Device{ID: "kitchen", Name: "Kitchen", Username: user.Username}
+	require.NoError(t, s.DB.Create(&device).Error)
+	user.Devices = []data.Device{device}
+	s.systemAppsCache = []apps.AppMetadata{{
+		ID:                  "analog-clock",
+		Name:                "Analog Clock",
+		RecommendedInterval: 0,
+		Path:                "system-apps/apps/analogclock",
+	}}
+	appDir := filepath.Join(s.DataDir, "system-apps", "apps", "analogclock")
+	require.NoError(t, os.MkdirAll(appDir, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(appDir, "analog_clock.star"), []byte("def main(): pass\n"), 0644))
+
+	form := url.Values{"device_id": {device.ID}}
+	req := httptest.NewRequest(http.MethodPost, "/apps/analogclock/install", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.SetPathValue("app", "analogclock")
+	req = req.WithContext(context.WithValue(req.Context(), userContextKey, &user))
+	rr := httptest.NewRecorder()
+
+	s.handleCommunityAppInstallPost(rr, req)
+
+	require.Equal(t, http.StatusSeeOther, rr.Code)
+
+	var installed data.App
+	require.NoError(t, s.DB.Where("device_id = ?", device.ID).First(&installed).Error)
+	assert.Equal(t, 0, installed.UInterval)
+}
+
 func TestHandleCommunityAppInstallPostRejectsIncompatibleSquareDevice(t *testing.T) {
 	s := newTestServer(t)
 	user := data.User{Username: "testuser"}
