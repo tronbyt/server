@@ -1502,7 +1502,7 @@ func TestProcessInstallationPush_ChunksOverHTTP(t *testing.T) {
 	app := &data.App{DeviceID: "chunkdevice", Iname: "100", Name: "anim", Enabled: true, Path: &appPath}
 	device := &data.Device{ID: "chunkdevice", Username: "testuser", DefaultInterval: 15, Apps: []*data.App{app}}
 
-	require.NoError(t, s.processInstallationPush(ctx, device, app, "", false, rawWebP))
+	require.NoError(t, s.processInstallationPush(ctx, device, nil, app, installationPush{image: rawWebP, renderedAt: time.Now()}))
 	assert.False(t, s.hasEphemeralPushed(device.ID), "a multi-chunk push must not fall back to a single queued chunk")
 
 	chunks := s.getAppChunks(device.ID, app)
@@ -1531,7 +1531,7 @@ func TestProcessInstallationPush_ChunksBehindQueuedImage(t *testing.T) {
 	device := &data.Device{ID: "chunkdevice", Username: "testuser", DefaultInterval: 15, PinnedApp: &pinned.Iname, Apps: []*data.App{app, pinned}}
 	require.NoError(t, s.savePushedImage(device.ID, "", "", dummyChunkWebP1))
 
-	require.NoError(t, s.processInstallationPush(ctx, device, app, "", false, encodeOversizedAnimation(t)))
+	require.NoError(t, s.processInstallationPush(ctx, device, nil, app, installationPush{image: encodeOversizedAnimation(t), renderedAt: time.Now()}))
 	chunks := s.getAppChunks(device.ID, app)
 	require.GreaterOrEqual(t, len(chunks), 2)
 
