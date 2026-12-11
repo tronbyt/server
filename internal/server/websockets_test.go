@@ -345,7 +345,11 @@ func TestWebsockets_OTAImmediateDeliveryClearsPending(t *testing.T) {
 	}
 	assert.Contains(t, otaURL, "/static/firmware/releases/v1.7.5/tidbyt-gen1.bin")
 
-	var updated data.Device
-	require.NoError(t, s.DB.First(&updated, "id = ?", "testdevice").Error)
-	assert.Empty(t, updated.PendingUpdateURL, "pending URL must be cleared after live delivery so a reboot does not update twice")
+	assert.EventuallyWithT(t, func(c *assert.CollectT) {
+		var updated data.Device
+		if !assert.NoError(c, s.DB.First(&updated, "id = ?", "testdevice").Error) {
+			return
+		}
+		assert.Empty(c, updated.PendingUpdateURL, "pending URL must be cleared after live delivery so a reboot does not update twice")
+	}, 2*time.Second, 50*time.Millisecond)
 }
