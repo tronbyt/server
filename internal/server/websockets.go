@@ -88,13 +88,6 @@ func (s *Server) unregisterDeviceWS(deviceID string, stop *deviceWSStop) {
 	s.activeDeviceWS.CompareAndDelete(deviceID, stop)
 }
 
-// disconnectDeviceWS ends any in-flight device WebSocket write loop.
-func (s *Server) disconnectDeviceWS(deviceID string) {
-	if prev, loaded := s.activeDeviceWS.LoadAndDelete(deviceID); loaded {
-		prev.(*deviceWSStop).close()
-	}
-}
-
 // writeWSDeviceCommand sends a JSON command and clears a matching staged OTA URL on success.
 func (s *Server) writeWSDeviceCommand(ctx context.Context, conn *websocket.Conn, device *data.Device, payload []byte) error {
 	if err := conn.WriteMessage(websocket.TextMessage, payload); err != nil {
