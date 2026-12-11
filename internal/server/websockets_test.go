@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -285,4 +286,70 @@ func TestWebsockets_NotificationSoundUpdatedWhileWaitingForACK(t *testing.T) {
 	soundURL2, ok := secondSoundMsg["sound"].(string)
 	assert.True(t, ok)
 	assert.Contains(t, soundURL2, "chime.wav", "Expected sound 'chime.wav', got: %s", soundURL2)
+}
+
+// An OTA triggered while a device is connected is delivered immediately over
+// the live socket and cleared, so the reboot does not trigger a second update.
+func TestWebsockets_OTAImmediateDeliveryClearsPending(t *testing.T) {
+	s := newTestServerAPI(t)
+	addFirmwareRelease(t, s, "v1.7.5", "tidbyt-gen1.bin")
+
+	var device data.Device
+	require.NoError(t, s.DB.First(&device, "id = ?", "testdevice").Error)
+	var user data.User
+	require.NoError(t, s.DB.First(&user, "username = ?", "testuser").Error)
+
+	ts := httptest.NewServer(s)
+	defer ts.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/testdevice/ws"
+	dialer := websocket.Dialer{}
+	conn, _, err := dialer.Dial(wsURL, nil)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+
+	// Wait until the write loop has subscribed and started streaming.
+	for {
+		msgType, _, err := conn.ReadMessage()
+		require.NoError(t, err)
+		if msgType == websocket.BinaryMessage {
+			break
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "http://localhost:8000/devices/testdevice/ota", strings.NewReader("version=v1.7.5"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	ctx := context.WithValue(req.Context(), userContextKey, &user)
+	ctx = context.WithValue(ctx, deviceContextKey, &device)
+	req = req.WithContext(ctx)
+	session, _ := s.Store.Get(req, "session-name")
+	req = req.WithContext(context.WithValue(req.Context(), testContextKey("session"), session))
+
+	s.handleTriggerOTA(httptest.NewRecorder(), req)
+
+	var otaURL string
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+	for otaURL == "" {
+		msgType, data, err := conn.ReadMessage()
+		require.NoError(t, err)
+		if msgType == websocket.TextMessage {
+			var cmd struct {
+				OTAURL string `json:"ota_url"`
+			}
+			if err := json.Unmarshal(data, &cmd); err == nil && cmd.OTAURL != "" {
+				otaURL = cmd.OTAURL
+			}
+		}
+	}
+	assert.Contains(t, otaURL, "/static/firmware/releases/v1.7.5/tidbyt-gen1.bin")
+
+	assert.EventuallyWithT(t, func(c *assert.CollectT) {
+		var updated data.Device
+		if !assert.NoError(c, s.DB.First(&updated, "id = ?", "testdevice").Error) {
+			return
+		}
+		assert.Empty(c, updated.PendingUpdateURL, "pending URL must be cleared after live delivery so a reboot does not update twice")
+	}, 2*time.Second, 50*time.Millisecond)
 }
