@@ -809,6 +809,37 @@ func TestProcessInstallationPushRecordsRenderStart(t *testing.T) {
 	assert.WithinDuration(t, renderedAt, saved.LastRender, time.Second, "the render must be recorded at its start")
 }
 
+// TestProcessInstallationPushUsesDisplayTime verifies that a push of a regular installation
+// rendered as a single image reaches the device with the installation's display time, not the
+// device's default interval.
+func TestProcessInstallationPushUsesDisplayTime(t *testing.T) {
+	s := newTestServerAPI(t)
+	ctx := context.Background()
+	app := createColorInstallation(t, s, "100")
+	app.DisplayTime = 20
+	device, err := gorm.G[data.Device](s.DB).Where("id = ?", "testdevice").First(ctx)
+	require.NoError(t, err)
+	device.DefaultInterval = 8
+
+	ch := s.Broadcaster.Subscribe(device.ID)
+	defer s.Broadcaster.Unsubscribe(device.ID, ch)
+
+	push := installationPush{image: dummyChunkWebP1, renderedAt: time.Now()}
+	require.NoError(t, s.processInstallationPush(ctx, &device, nil, app, push))
+
+	select {
+	case msg := <-ch:
+		preview, ok := msg.(DevicePreviewMessage)
+		require.True(t, ok, "the push must reach the device as a preview of its installation, got %T", msg)
+		assert.Equal(t, app.Iname, preview.App.Iname)
+		require.Len(t, preview.Chunks, 1)
+		assert.Equal(t, dummyChunkWebP1, preview.Chunks[0].WebPBytes)
+		assert.Equal(t, 20000, preview.Chunks[0].DurationMs)
+	default:
+		t.Fatal("push must notify the device broadcaster")
+	}
+}
+
 // TestProcessInstallationPushKeepsRenderReset verifies that a push doesn't record its render
 // time over a reset LastRender, such as a night or dim mode change makes during the push's
 // render, so the installation is rendered again with the new filters, but still records that
