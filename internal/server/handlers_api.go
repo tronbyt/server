@@ -766,7 +766,10 @@ func (s *Server) processInstallationPush(ctx context.Context, device *data.Devic
 	imgBytes, coalesceID := push.image, push.coalesceID
 
 	if len(chunks) <= 1 {
-		if s.Broadcaster.Notify(device.ID, imgBytes) {
+		// A one-chunk preview carries the installation's display time; a bare image would
+		// show for the device's default interval instead.
+		single := []chunker.RenderChunk{{WebPBytes: imgBytes, DurationMs: device.GetEffectiveDwellTime(app) * 1000}}
+		if s.Broadcaster.Notify(device.ID, DevicePreviewMessage{App: app, Chunks: single}) {
 			return nil
 		}
 		return s.savePushedImage(device.ID, "", coalesceID, imgBytes)
