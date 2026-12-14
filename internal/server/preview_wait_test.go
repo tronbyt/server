@@ -92,3 +92,20 @@ func TestPreviewWait_SendsVolume(t *testing.T) {
 		}
 	}
 }
+
+// TestPreviewWait_SkipsOversizedChunk verifies that a preview chunk larger than the device's
+// buffer, such as a single-frame image that can't be split, isn't sent to the device.
+func TestPreviewWait_SkipsOversizedChunk(t *testing.T) {
+	s := newTestServerAPI(t)
+	device := data.Device{
+		ID: "small_dev", Username: "small_user", APIKey: "smallkey", Type: data.DevicePixoticker,
+		Brightness: 50, DefaultInterval: 1,
+	}
+	conn := connectPreviewDevice(t, s, device)
+
+	oversized := append(append([]byte{}, dummyChunkWebP1...), make([]byte, s.GetMaxChunkSizeForDevice(&device))...)
+	preview := []chunker.RenderChunk{{WebPBytes: oversized, DurationMs: 10000}}
+	s.Broadcaster.Notify(device.ID, DevicePreviewMessage{Chunks: preview})
+
+	assert.NotEqual(t, oversized, readNextBinary(t, conn, 5*time.Second), "an oversized chunk must be skipped")
+}

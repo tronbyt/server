@@ -344,6 +344,12 @@ func (s *Server) wsWriteLoop(ctx context.Context, conn *websocket.Conn, initialD
 				}
 			drainedPreview:
 
+				// A single-frame image can't be split, so it may still exceed the device's buffer.
+				if maxChunkSize := s.GetMaxChunkSizeForDevice(&device); maxChunkSize > 0 && len(chunk.WebPBytes) > maxChunkSize {
+					slog.Error("WS preview chunk exceeds device max buffer size, skipping", "device", device.ID, "chunk", chunkIdx, "size", len(chunk.WebPBytes), "max", maxChunkSize)
+					continue
+				}
+
 				chunkDwell := max(1, chunk.DurationMs/1000)
 				if err := conn.WriteJSON(map[string]any{"dwell_secs": chunkDwell}); err != nil {
 					slog.Error("Failed to write metadata WS message for preview chunk", "chunk", chunkIdx, "error", err)
