@@ -415,7 +415,9 @@ func (s *Server) wsWriteLoop(ctx context.Context, conn *websocket.Conn, initialD
 						return
 					case msg := <-ackCh:
 						if msg.Displaying != nil || msg.Counter != nil {
-							if timer != nil {
+							// Legacy firmware has no displaying ACK, so the chunk's duration timer
+							// alone ends its wait and must keep running.
+							if timer != nil && device.Info.ProtocolVersion != nil {
 								timer.Stop()
 							}
 							if chunkIdx == 0 && previewMsg.App != nil {
