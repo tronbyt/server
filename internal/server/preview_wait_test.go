@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"tronbyt-server/internal/data"
 
 	"github.com/gorilla/websocket"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
@@ -58,4 +60,35 @@ func TestPreviewWait_LegacyAckKeepsTimer(t *testing.T) {
 	require.NoError(t, conn.WriteJSON(map[string]int{"counter": 1}))
 
 	readNextBinary(t, conn, 3*time.Second)
+}
+
+// TestPreviewWait_SendsVolume verifies that a volume change during a preview reaches the device
+// without waiting for the preview to end.
+func TestPreviewWait_SendsVolume(t *testing.T) {
+	s := newTestServerAPI(t)
+	ctx := context.Background()
+	device := data.Device{
+		ID: "speaker_dev", Username: "speaker_user", APIKey: "speakerkey", Type: data.DeviceTidbytGen2,
+		Brightness: 50, Volume: 50, DefaultInterval: 1,
+	}
+	conn := connectPreviewDevice(t, s, device)
+
+	preview := []chunker.RenderChunk{{WebPBytes: dummyChunkWebP2, DurationMs: 10000}}
+	s.Broadcaster.Notify(device.ID, DevicePreviewMessage{Chunks: preview})
+	require.Equal(t, dummyChunkWebP2, readNextBinary(t, conn, 5*time.Second))
+	_, err := gorm.G[data.Device](s.DB).Where("id = ?", device.ID).Update(ctx, "volume", 30)
+	require.NoError(t, err)
+	s.Broadcaster.Notify(device.ID, nil)
+
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(3*time.Second)))
+	for {
+		messageType, message, err := conn.ReadMessage()
+		require.NoError(t, err, "the device must receive the new volume during the preview")
+		require.NotEqual(t, websocket.BinaryMessage, messageType, "the preview must not end before the new volume")
+		var settings map[string]any
+		if json.Unmarshal(message, &settings) == nil && settings["volume"] != nil {
+			assert.InDelta(t, 30, settings["volume"], 0)
+			return
+		}
+	}
 }

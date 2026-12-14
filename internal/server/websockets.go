@@ -487,6 +487,12 @@ func (s *Server) wsWriteLoop(ctx context.Context, conn *websocket.Conn, initialD
 								}
 								lastSentBrightness = newBrightness
 							}
+							if newVolume := device.GetEffectiveVolume(); device.HasSpeaker() && newVolume != lastSentVolume {
+								if err := conn.WriteJSON(map[string]int{"volume": newVolume}); err != nil {
+									slog.Error("Failed to write volume WS message", "error", err)
+								}
+								lastSentVolume = newVolume
+							}
 						}
 					case <-timerC:
 						waitingChunk = false
