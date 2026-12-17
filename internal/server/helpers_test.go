@@ -137,6 +137,8 @@ func TestSafeLocalRedirect(t *testing.T) {
 	assert.Equal(t, "/integrations/apps-viewer/connect?state=0123456789abcdef", safeLocalRedirect("/integrations/apps-viewer/connect?state=0123456789abcdef"))
 	assert.Equal(t, "/", safeLocalRedirect("https://attacker.example/"))
 	assert.Equal(t, "/", safeLocalRedirect("//attacker.example/"))
+	assert.Equal(t, "/", safeLocalRedirect("/ws"))
+	assert.Equal(t, "/", safeLocalRedirect("/devices/kitchen/ws"))
 }
 
 // The picker is built from a hand-maintained list, so a device type added later

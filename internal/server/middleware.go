@@ -16,6 +16,7 @@ import (
 
 	"tronbyt-server/internal/data"
 
+	"github.com/gorilla/websocket"
 	"gorm.io/gorm"
 )
 
@@ -128,7 +129,7 @@ func (s *Server) RequireCustomAppsAllowed(next http.HandlerFunc) http.HandlerFun
 // redirectToLogin sends a signed-out visitor to the login page. For a GET, it first remembers the page that was asked
 // for, so they come back to it once signed in and links into the server (bookmarks, shared app links) survive the login.
 func (s *Server) redirectToLogin(w http.ResponseWriter, r *http.Request) {
-	if r.Method == http.MethodGet {
+	if r.Method == http.MethodGet && !websocket.IsWebSocketUpgrade(r) {
 		session, _ := s.Store.Get(r, "session-name")
 		session.Values[postLoginRedirectSessionKey] = safeLocalRedirect(r.URL.RequestURI())
 		if err := s.saveSession(w, r, session); err != nil {

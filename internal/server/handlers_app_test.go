@@ -428,6 +428,43 @@ func TestAppsViewerConnectionResumesAfterPasswordLogin(t *testing.T) {
 	assert.Equal(t, "https://viewer.example/apps/?state=0123456789abcdef&tronbyt_connection=confirmed", response.Header.Get("Location"))
 }
 
+func TestDashboardWebSocketHandshakeDoesNotBecomePostLoginRedirect(t *testing.T) {
+	s := newTestServer(t)
+	passwordHash, err := auth.HashPassword("correct horse battery staple")
+	require.NoError(t, err)
+	require.NoError(t, s.DB.Create(&data.User{Username: "testuser", Password: passwordHash}).Error)
+
+	testServer := httptest.NewServer(s)
+	t.Cleanup(testServer.Close)
+	jar, err := cookiejar.New(nil)
+	require.NoError(t, err)
+	client := &http.Client{
+		Jar: jar,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+
+	req, err := http.NewRequest(http.MethodGet, testServer.URL+"/ws", nil)
+	require.NoError(t, err)
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "websocket")
+	req.Header.Set("Sec-WebSocket-Version", "13")
+	req.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+	response, err := client.Do(req)
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
+	require.Equal(t, http.StatusSeeOther, response.StatusCode)
+	assert.Equal(t, "/auth/login", response.Header.Get("Location"))
+
+	form := url.Values{"username": {"testuser"}, "password": {"correct horse battery staple"}}
+	response, err = client.PostForm(testServer.URL+"/auth/login", form)
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
+	require.Equal(t, http.StatusSeeOther, response.StatusCode)
+	assert.Equal(t, "/", response.Header.Get("Location"))
+}
+
 // The settings pages check the sign-in themselves rather than through RequireLogin; they return there after sign-in too.
 func TestSettingsPagesResumeAfterPasswordLogin(t *testing.T) {
 	s := newTestServer(t)
