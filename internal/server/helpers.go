@@ -53,6 +53,9 @@ func safeLocalRedirect(raw string) string {
 	if err != nil || parsed.IsAbs() || parsed.Host != "" || !strings.HasPrefix(parsed.Path, "/") || strings.HasPrefix(raw, "//") {
 		return "/"
 	}
+	if parsed.Path == "/ws" || strings.HasSuffix(parsed.Path, "/ws") {
+		return "/"
+	}
 	return parsed.RequestURI()
 }
 
