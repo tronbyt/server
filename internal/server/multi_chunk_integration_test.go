@@ -1546,3 +1546,32 @@ func TestProcessInstallationPush_ChunksBehindQueuedImage(t *testing.T) {
 		assert.Equal(t, chunk.WebPBytes, served, "poll %d must serve chunk %d", i, i)
 	}
 }
+
+func TestDeviceMaxChunkSize_DeviceReported(t *testing.T) {
+	s := newTestServerAPI(t)
+	s.Config.MaxChunkSizeESP = 0
+
+	device := &data.Device{ID: "other1", Type: data.DeviceOther}
+	assert.Equal(t, 450000, s.GetMaxChunkSizeForDevice(device), "no report: type limit")
+
+	device.Info.MaxChunkSize = new(40000)
+	assert.Equal(t, 40000, s.GetMaxChunkSizeForDevice(device), "smaller report wins")
+
+	device.Info.MaxChunkSize = new(1000000)
+	assert.Equal(t, 450000, s.GetMaxChunkSizeForDevice(device), "a report cannot raise the limit")
+
+	device.Info.MaxChunkSize = new(0)
+	assert.Equal(t, 450000, s.GetMaxChunkSizeForDevice(device), "zero is ignored")
+	device.Info.MaxChunkSize = new(-5)
+	assert.Equal(t, 450000, s.GetMaxChunkSizeForDevice(device), "negative is ignored")
+
+	// The server-wide setting still caps a larger report.
+	s.Config.MaxChunkSizeESP = 30000
+	device.Info.MaxChunkSize = new(40000)
+	assert.Equal(t, 30000, s.GetMaxChunkSizeForDevice(device))
+	s.Config.MaxChunkSizeESP = 0
+
+	// Applies to every type, including Pixoticker's fixed limit.
+	pixo := &data.Device{ID: "pixo2", Type: data.DevicePixoticker, Info: data.DeviceInfo{MaxChunkSize: new(20000)}}
+	assert.Equal(t, 20000, s.GetMaxChunkSizeForDevice(pixo))
+}

@@ -782,8 +782,20 @@ func (s *Server) getExternalProviderFPS(provider providers.ExternalAppProvider) 
 	return 30
 }
 
-// GetMaxChunkSizeForDevice returns the chunk size budget based on device type.
+// GetMaxChunkSizeForDevice returns the chunk size budget for a device: the
+// limit for its type, or the device's own reported limit if that is smaller.
 func (s *Server) GetMaxChunkSizeForDevice(device *data.Device) int {
+	limit := s.maxChunkSizeForType(device)
+	if device != nil && device.Info.MaxChunkSize != nil {
+		if reported := *device.Info.MaxChunkSize; reported > 0 && (limit <= 0 || reported < limit) {
+			return reported
+		}
+	}
+	return limit
+}
+
+// maxChunkSizeForType returns the chunk size budget based on device type.
+func (s *Server) maxChunkSizeForType(device *data.Device) int {
 	if device == nil {
 		if s.Config.MaxChunkSizeESP > 0 {
 			return s.Config.MaxChunkSizeESP

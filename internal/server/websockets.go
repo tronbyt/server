@@ -53,6 +53,7 @@ type ClientInfo struct {
 	Hostname           *string `json:"hostname"`
 	SNTPServer         *string `json:"sntp_server"`
 	SyslogAddr         *string `json:"syslog_addr"`
+	MaxChunkSize       *int    `json:"max_chunk_size"`
 }
 
 type WSEvent struct {
@@ -202,6 +203,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			// Handle Message
 			if msg.ClientInfo != nil {
 				// Update Device Info
+				chunkSizeBefore := s.GetMaxChunkSizeForDevice(device)
 				device.Info.FirmwareVersion = msg.ClientInfo.FirmwareVersion
 				device.Info.FirmwareType = msg.ClientInfo.FirmwareType
 				if msg.ClientInfo.ProtocolVersion != nil {
@@ -263,10 +265,20 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 				if msg.ClientInfo.SyslogAddr != nil {
 					device.Info.SyslogAddr = msg.ClientInfo.SyslogAddr
 				}
+				if msg.ClientInfo.MaxChunkSize != nil {
+					device.Info.MaxChunkSize = msg.ClientInfo.MaxChunkSize
+				}
+				// Chunks already rendered for the old limit may be too large
+				// for the device now (and would be skipped): render again.
+				chunkSizeChanged := s.GetMaxChunkSizeForDevice(device) != chunkSizeBefore
 
 				if _, err := gorm.G[data.Device](s.DB).Where("id = ?", device.ID).Update(context.Background(), "info", device.Info); err != nil {
 					slog.Error("Failed to update device info", "error", err)
 				} else {
+					if chunkSizeChanged {
+						slog.Info("Device chunk size changed, rendering apps again", "device", device.ID, "max", s.GetMaxChunkSizeForDevice(device))
+						s.invalidateDeviceAppRenders(context.Background(), &data.Device{ID: device.ID})
+					}
 					s.Broadcaster.Notify(device.ID, nil)
 				}
 			}
