@@ -482,7 +482,17 @@ func (s *Server) handleRegisterPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	http.Redirect(w, r, "/settings/admin", http.StatusSeeOther)
+	if requesterIsAdmin {
+		http.Redirect(w, r, "/settings/admin", http.StatusSeeOther)
+		return
+	}
+
+	session, _ := s.Store.Get(r, "session-name")
+	delete(session.Values, postLoginRedirectSessionKey)
+	if err := s.saveSession(w, r, session); err != nil {
+		slog.Error("Failed to clear post-login redirect after registration", "error", err)
+	}
+	http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
 }
 
 func (s *Server) handleEditUserGet(w http.ResponseWriter, r *http.Request) {

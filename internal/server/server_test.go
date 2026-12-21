@@ -4,9 +4,12 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 
+	"tronbyt-server/internal/auth"
 	"tronbyt-server/internal/config"
 	"tronbyt-server/internal/data"
 
@@ -139,6 +142,88 @@ func TestLoginRedirectToRegisterIfNoUsers(t *testing.T) {
 		t.Errorf("handler returned wrong redirect location: got %v want %v",
 			location.Path, "/auth/register")
 	}
+}
+
+func TestSelfRegisteredUserLogsIntoHomeNotAdminSettings(t *testing.T) {
+	s := newTestServer(t)
+	s.Config.EnableUserRegistration = true
+	passwordHash, err := auth.HashPassword("correct horse battery staple")
+	require.NoError(t, err)
+	require.NoError(t, s.DB.Create(&data.User{Username: "admin", Password: passwordHash, IsAdmin: true, APIKey: "admin-key"}).Error)
+
+	testServer := httptest.NewServer(s)
+	t.Cleanup(testServer.Close)
+	jar, err := cookiejar.New(nil)
+	require.NoError(t, err)
+	client := &http.Client{
+		Jar: jar,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+
+	response, err := client.Get(testServer.URL + "/settings/admin")
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
+	assert.Equal(t, "/auth/login", response.Header.Get("Location"))
+
+	response, err = client.PostForm(testServer.URL+"/auth/register", url.Values{
+		"username": {"alice"},
+		"password": {"correct horse battery staple"},
+	})
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
+	require.Equal(t, http.StatusSeeOther, response.StatusCode)
+	assert.Equal(t, "/auth/login", response.Header.Get("Location"))
+
+	response, err = client.PostForm(testServer.URL+"/auth/login", url.Values{
+		"username": {"alice"},
+		"password": {"correct horse battery staple"},
+	})
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
+	require.Equal(t, http.StatusSeeOther, response.StatusCode)
+	assert.Equal(t, "/", response.Header.Get("Location"))
+
+	response, err = client.Get(testServer.URL + "/settings/admin")
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
+	assert.Equal(t, http.StatusForbidden, response.StatusCode)
+}
+
+func TestAdminCreatedUserStillRedirectsToAdminSettings(t *testing.T) {
+	s := newTestServer(t)
+	passwordHash, err := auth.HashPassword("correct horse battery staple")
+	require.NoError(t, err)
+	require.NoError(t, s.DB.Create(&data.User{Username: "admin", Password: passwordHash, IsAdmin: true, APIKey: "admin-key"}).Error)
+
+	testServer := httptest.NewServer(s)
+	t.Cleanup(testServer.Close)
+	jar, err := cookiejar.New(nil)
+	require.NoError(t, err)
+	client := &http.Client{
+		Jar: jar,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+
+	response, err := client.PostForm(testServer.URL+"/auth/login", url.Values{
+		"username": {"admin"},
+		"password": {"correct horse battery staple"},
+	})
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
+	require.Equal(t, http.StatusSeeOther, response.StatusCode)
+
+	response, err = client.PostForm(testServer.URL+"/auth/register", url.Values{
+		"username": {"bob"},
+		"password": {"correct horse battery staple"},
+	})
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
+	require.Equal(t, http.StatusSeeOther, response.StatusCode)
+	assert.Equal(t, "/settings/admin", response.Header.Get("Location"))
 }
 
 func TestPprofRoutesDisabledByDefault(t *testing.T) {
