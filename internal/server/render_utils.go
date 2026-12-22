@@ -142,9 +142,9 @@ func (s *Server) renderAppWithResult(ctx context.Context, device *data.Device, a
 	)
 }
 
-// renderAppAtPath renders a preview of the app at a trusted filesystem path, such as a fresh upload.
-func (s *Server) renderAppAtPath(ctx context.Context, device *data.Device, p string) ([]byte, []string, error) {
-	src, err := openAppSourcePath(p)
+// renderUploadedApp renders a preview of the freshly uploaded app at p within appsRoot.
+func (s *Server) renderUploadedApp(ctx context.Context, device *data.Device, appsRoot *os.Root, p string) ([]byte, []string, error) {
+	src, err := openAppSourceIn(appsRoot, p)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -733,31 +733,6 @@ func deviceModeColorFilterAt(device *data.Device, at time.Time) *data.ColorFilte
 		return device.DimColorFilter
 	}
 	return nil
-}
-
-func copyFile(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err := in.Close(); err != nil {
-			slog.Error("Failed to close source file", "error", err)
-		}
-	}()
-
-	out, err := os.Create(dst)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err := out.Close(); err != nil {
-			slog.Error("Failed to close destination file", "error", err)
-		}
-	}()
-
-	_, err = io.Copy(out, in)
-	return err
 }
 
 func (s *Server) sendDefaultImage(w http.ResponseWriter, r *http.Request, device *data.Device) {

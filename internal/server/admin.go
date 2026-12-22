@@ -2,8 +2,10 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -11,7 +13,6 @@ import (
 	"slices"
 	"strings"
 
-	securejoin "github.com/cyphar/filepath-securejoin"
 	"github.com/nicksnyder/go-i18n/v2/i18n"
 )
 
@@ -171,14 +172,15 @@ func (s *Server) handleAdminUploadSound(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	targetPath, err := securejoin.SecureJoin(s.SoundsDir(), cleanFilename)
+	root, err := s.openSoundsRoot()
 	if err != nil {
-		slog.Warn("Path traversal attempt in sound upload", "filename", header.Filename, "error", err)
-		s.flashAndRedirect(w, r, "Invalid filename", "/settings/admin#section-sounds", http.StatusSeeOther)
+		slog.Error("Failed to open sounds directory", "error", err)
+		s.flashAndRedirect(w, r, "Failed to save file", "/settings/admin#section-sounds", http.StatusSeeOther)
 		return
 	}
+	defer func() { _ = root.Close() }()
 
-	if _, err := os.Stat(targetPath); err == nil {
+	if _, err := root.Stat(cleanFilename); err == nil {
 		s.flashAndRedirect(w, r, fmt.Sprintf("Sound '%s' already exists.", cleanFilename), "/settings/admin#section-sounds", http.StatusSeeOther)
 		return
 	}
@@ -197,9 +199,9 @@ func (s *Server) handleAdminUploadSound(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	dst, err := os.OpenFile(targetPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	dst, err := root.OpenFile(cleanFilename, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
 	if err != nil {
-		slog.Error("Failed to create sound file", "path", targetPath, "error", err)
+		slog.Error("Failed to create sound file", "filename", cleanFilename, "error", err)
 		s.flashAndRedirect(w, r, "Failed to save file", "/settings/admin#section-sounds", http.StatusSeeOther)
 		return
 	}
@@ -207,16 +209,16 @@ func (s *Server) handleAdminUploadSound(w http.ResponseWriter, r *http.Request) 
 
 	if _, err := dst.Write(sniffBuf); err != nil {
 		_ = dst.Close()
-		_ = os.Remove(targetPath)
-		slog.Error("Failed to write sound file header", "path", targetPath, "error", err)
+		_ = root.Remove(cleanFilename)
+		slog.Error("Failed to write sound file header", "filename", cleanFilename, "error", err)
 		s.flashAndRedirect(w, r, "Failed to save file content", "/settings/admin#section-sounds", http.StatusSeeOther)
 		return
 	}
 
 	if _, err := io.Copy(dst, file); err != nil {
 		_ = dst.Close()
-		_ = os.Remove(targetPath)
-		slog.Error("Failed to write sound file", "path", targetPath, "error", err)
+		_ = root.Remove(cleanFilename)
+		slog.Error("Failed to write sound file", "filename", cleanFilename, "error", err)
 		s.flashAndRedirect(w, r, "Failed to save file content", "/settings/admin#section-sounds", http.StatusSeeOther)
 		return
 	}
@@ -237,15 +239,14 @@ func (s *Server) handleAdminDeleteSound(w http.ResponseWriter, r *http.Request) 
 		s.flashAndRedirect(w, r, "Invalid filename", "/settings/admin#section-sounds", http.StatusSeeOther)
 		return
 	}
-	targetPath, err := securejoin.SecureJoin(s.SoundsDir(), filename)
-	if err != nil {
-		slog.Warn("Path traversal attempt in sound delete", "filename", filename, "error", err)
-		s.flashAndRedirect(w, r, "Invalid filename", "/settings/admin#section-sounds", http.StatusSeeOther)
-		return
-	}
 
-	if err := os.Remove(targetPath); err != nil && !os.IsNotExist(err) {
-		slog.Error("Failed to delete sound file", "path", targetPath, "error", err)
+	root, err := s.openSoundsRoot()
+	if err == nil {
+		defer func() { _ = root.Close() }()
+		err = root.Remove(filename)
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		slog.Error("Failed to delete sound file", "filename", filename, "error", err)
 		s.flashAndRedirect(w, r, "Failed to delete file", "/settings/admin#section-sounds", http.StatusSeeOther)
 		return
 	}

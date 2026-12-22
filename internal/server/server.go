@@ -34,7 +34,6 @@ import (
 	"tronbyt-server/internal/version"
 	"tronbyt-server/web"
 
-	securejoin "github.com/cyphar/filepath-securejoin"
 	"github.com/tronbyt/pixlet/runtime/modules/host"
 
 	"github.com/go-webauthn/webauthn/webauthn"
@@ -181,13 +180,13 @@ func NewServer(db *gorm.DB, cfg *config.Settings) *Server {
 				return true
 			},
 		},
-		PromRegistry:          prometheus.DefaultRegisterer,
-		PromGatherer:          prometheus.DefaultGatherer,
-		externalProviders:     make(map[string]providers.ExternalAppProvider),
-		appChunksCache:        make(map[string][]providers.RenderChunk),
-		deviceChunkPlayback:   make(map[string]chunkPlayback),
-		inFlightRenders:       make(map[string]chan struct{}),
-		renderPending:         make(map[string]bool),
+		PromRegistry:        prometheus.DefaultRegisterer,
+		PromGatherer:        prometheus.DefaultGatherer,
+		externalProviders:   make(map[string]providers.ExternalAppProvider),
+		appChunksCache:      make(map[string][]providers.RenderChunk),
+		deviceChunkPlayback: make(map[string]chunkPlayback),
+		inFlightRenders:     make(map[string]chan struct{}),
+		renderPending:       make(map[string]bool),
 	}
 
 	// Load Settings from DB
@@ -414,7 +413,6 @@ func (s *Server) routes() {
 	s.Router.Handle("GET /static/firmware/", http.StripPrefix("/static/firmware/", http.FileServer(http.Dir(firmwareDir))))
 
 	// Serve custom sound files (files only, audio extensions only, no directory browsing)
-	soundsDir := filepath.Join(s.DataDir, "sounds")
 	s.Router.HandleFunc("GET /static/custom_sounds/", http.NotFound)
 	s.Router.HandleFunc("GET /static/custom_sounds/{filename}", func(w http.ResponseWriter, r *http.Request) {
 		rawFilename := r.PathValue("filename")
@@ -428,18 +426,9 @@ func (s *Server) routes() {
 			http.NotFound(w, r)
 			return
 		}
-		targetPath, err := securejoin.SecureJoin(soundsDir, filename)
-		if err != nil {
+		if !s.serveCustomSound(w, r, filename) {
 			http.NotFound(w, r)
-			return
 		}
-		fi, err := os.Stat(targetPath)
-		if err != nil || fi.IsDir() {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Cache-Control", "public, max-age=3600")
-		http.ServeFile(w, r, targetPath)
 	})
 
 	// Unified sound route for apps, custom uploads, and built-in sounds

@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"tronbyt-server/internal/data"
 )
@@ -53,11 +52,10 @@ func hasESPImageHeader(data []byte) bool {
 	return len(data) >= espImageHeaderMinSize && data[0] == espImageMagic
 }
 
-func Generate(firmwareDir string, deviceType data.DeviceType, ssid, password, url string, swapColors bool) ([]byte, error) {
+func Generate(root *os.Root, deviceType data.DeviceType, ssid, password, url string, swapColors bool) ([]byte, error) {
 	filename := deviceType.FirmwareFilename(swapColors)
-	path := filepath.Join(firmwareDir, filename)
 
-	content, err := os.ReadFile(path)
+	content, err := root.ReadFile(filename)
 	if err != nil {
 		// Wrapped so callers can tell "this release has no binary for this
 		// device type" (fs.ErrNotExist) from a genuine read failure. Named by
@@ -125,9 +123,9 @@ func Generate(firmwareDir string, deviceType data.DeviceType, ssid, password, ur
 // 1. Generating the injected firmware.bin using Generate()
 // 2. Reading the preamble (bootloader + partition table) from the merged binary
 // 3. Combining preamble + injected firmware.
-func GenerateMerged(firmwareDir string, deviceType data.DeviceType, ssid, password, url string, swapColors bool) ([]byte, error) {
+func GenerateMerged(root *os.Root, deviceType data.DeviceType, ssid, password, url string, swapColors bool) ([]byte, error) {
 	// Generate the injected firmware binary
-	firmwareData, err := Generate(firmwareDir, deviceType, ssid, password, url, swapColors)
+	firmwareData, err := Generate(root, deviceType, ssid, password, url, swapColors)
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate firmware: %w", err)
 	}
@@ -137,9 +135,8 @@ func GenerateMerged(firmwareDir string, deviceType data.DeviceType, ssid, passwo
 	if mergedFilename == "" {
 		return nil, fmt.Errorf("merged firmware not available for device type %s", deviceType.String())
 	}
-	mergedPath := filepath.Join(firmwareDir, mergedFilename)
 
-	mergedContent, err := os.ReadFile(mergedPath)
+	mergedContent, err := root.ReadFile(mergedFilename)
 	if err != nil {
 		return nil, fmt.Errorf("reading merged firmware %s: %w", mergedFilename, err)
 	}

@@ -2146,17 +2146,14 @@ func TestHandleDeleteUpload(t *testing.T) {
 		return rr
 	}
 
-	t.Run("dotdot filename must not remove the user directory", func(t *testing.T) {
-		rr := deleteUpload(t, "..")
-		assert.Equal(t, http.StatusBadRequest, rr.Code)
-		assert.FileExists(t, sentinel, "the user directory must not be removed")
-	})
-
-	t.Run("dot filename is rejected", func(t *testing.T) {
-		rr := deleteUpload(t, ".")
-		assert.Equal(t, http.StatusBadRequest, rr.Code)
-		assert.FileExists(t, sentinel)
-	})
+	for _, filename := range []string{"..", ".", "...", ".star"} {
+		t.Run("rejects "+filename, func(t *testing.T) {
+			rr := deleteUpload(t, filename)
+			assert.Equal(t, http.StatusBadRequest, rr.Code)
+			assert.FileExists(t, filepath.Join(appDir, "myapp.star"), "uploads must not be removed")
+			assert.FileExists(t, sentinel)
+		})
+	}
 
 	t.Run("a real upload directory is removed", func(t *testing.T) {
 		rr := deleteUpload(t, "myapp.star")

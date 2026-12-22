@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,7 +20,6 @@ import (
 	"tronbyt-server/internal/data"
 	"tronbyt-server/web"
 
-	securejoin "github.com/cyphar/filepath-securejoin"
 	"gorm.io/gorm"
 )
 
@@ -99,14 +101,47 @@ func (s *Server) EnsureSoundsDir() error {
 	return os.MkdirAll(dir, 0755)
 }
 
+// openSoundsRoot opens the custom sounds directory as an os.Root.
+func (s *Server) openSoundsRoot() (*os.Root, error) {
+	return os.OpenRoot(s.SoundsDir())
+}
+
+// customSoundExists reports whether name is a file in the custom sounds directory.
+func (s *Server) customSoundExists(name string) bool {
+	root, err := s.openSoundsRoot()
+	if err != nil {
+		return false
+	}
+	defer func() { _ = root.Close() }()
+
+	info, err := root.Stat(name)
+	return err == nil && !info.IsDir()
+}
+
+// serveCustomSound serves name from the custom sounds directory, reporting whether it exists.
+func (s *Server) serveCustomSound(w http.ResponseWriter, r *http.Request, name string) bool {
+	root, err := s.openSoundsRoot()
+	if err != nil {
+		return false
+	}
+	defer func() { _ = root.Close() }()
+
+	return serveRootFile(w, r, root, name, "public, max-age=3600")
+}
+
 // GetCustomSounds returns all custom sound files uploaded to the sounds directory.
 func (s *Server) GetCustomSounds() ([]SoundItem, error) {
-	dir := s.SoundsDir()
-	entries, err := os.ReadDir(dir)
+	root, err := s.openSoundsRoot()
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
 		}
+		return nil, fmt.Errorf("opening custom sounds dir: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
 		return nil, fmt.Errorf("reading custom sounds dir: %w", err)
 	}
 
@@ -170,100 +205,89 @@ func MapSoundToTone(soundName string) string {
 	}
 }
 
-// findUserAppDir locates an app directory, checking system apps first and then scoping any
+// findAppSource locates an app, checking system apps first and then scoping any
 // user-app or database-app lookup to the specified owner username (if non-empty).
-func (s *Server) findUserAppDir(appID string, ownerUsername string) string {
+// It returns nil when there is no match. The caller must close the result, whose
+// Root is the app's directory.
+func (s *Server) findAppSource(appID string, ownerUsername string) *appSource {
 	if appID == "" {
-		return ""
+		return nil
 	}
 
-	cleanID := filepath.Clean(appID)
+	cleanID := filepath.ToSlash(filepath.Clean(appID))
 	if strings.Contains(cleanID, "..") || filepath.IsAbs(cleanID) || strings.HasPrefix(cleanID, "users") {
-		return ""
+		return nil
+	}
+
+	// openDir opens an app path only if it is a directory.
+	openDir := func(owner, p string) *appSource {
+		src, err := s.openAppSource(owner, p)
+		if err != nil {
+			return nil
+		}
+		if !src.IsDir {
+			_ = src.Close()
+			return nil
+		}
+		return src
 	}
 
 	// 1. Direct path check in system-apps (e.g. "system-apps/apps/nfl_scores")
-	if strings.HasPrefix(cleanID, "system-apps") {
-		directPath, err := securejoin.SecureJoin(s.DataDir, cleanID)
-		if err == nil {
-			if fi, err := os.Stat(directPath); err == nil && fi.IsDir() {
-				return directPath
-			}
+	if strings.HasPrefix(cleanID, "system-apps/") {
+		if src := openDir("", cleanID); src != nil {
+			return src
 		}
 	}
 
 	// 2. Check system-apps/apps/<baseName>
-	baseName := filepath.Base(cleanID)
-	sysPath, err := securejoin.SecureJoin(s.DataDir, filepath.Join("system-apps", "apps", baseName))
-	if err == nil {
-		if fi, err := os.Stat(sysPath); err == nil && fi.IsDir() {
-			return sysPath
-		}
+	baseName := path.Base(cleanID)
+	if src := openDir("", path.Join("system-apps", "apps", baseName)); src != nil {
+		return src
 	}
 
 	// 3. Search systemAppsCache
-	s.systemAppsCacheMutex.RLock()
-	for _, meta := range s.systemAppsCache {
-		if meta.ID == cleanID || meta.PackageName == cleanID || filepath.Base(meta.Path) == cleanID || meta.ID == baseName {
-			p, err := securejoin.SecureJoin(s.DataDir, meta.Path)
-			if err == nil {
-				if fi, err := os.Stat(p); err == nil {
-					s.systemAppsCacheMutex.RUnlock()
-					if fi.IsDir() {
-						return p
-					}
-					return filepath.Dir(p)
-				}
-			}
-		}
+	if src := s.findCachedSystemApp(cleanID, baseName); src != nil {
+		return src
 	}
-	s.systemAppsCacheMutex.RUnlock()
 
 	// 4. If an owner username is provided, check their user apps and their devices' installed apps
-	if ownerUsername != "" {
-		cleanOwner := filepath.Base(ownerUsername)
-		if cleanOwner != "" && cleanOwner != "." && cleanOwner == ownerUsername {
-			userDir, err := securejoin.SecureJoin(filepath.Join(s.DataDir, "users"), cleanOwner)
-			if err == nil {
-				candidate1, err1 := securejoin.SecureJoin(userDir, filepath.Join("apps", baseName))
-				if err1 == nil {
-					if fi, err := os.Stat(candidate1); err == nil && fi.IsDir() {
-						return candidate1
-					}
-				}
-				candidate2, err2 := securejoin.SecureJoin(userDir, filepath.Join("repo", "apps", baseName))
-				if err2 == nil {
-					if fi, err := os.Stat(candidate2); err == nil && fi.IsDir() {
-						return candidate2
-					}
-				}
-			}
+	if !isSinglePathComponent(ownerUsername) {
+		return nil
+	}
+	for _, dir := range []string{"apps", "repo/apps"} {
+		if src := openDir(ownerUsername, path.Join("users", ownerUsername, dir, baseName)); src != nil {
+			return src
+		}
+	}
 
-			if s.DB != nil {
-				var dbApp data.App
-				err := s.DB.Joins("JOIN devices ON devices.id = apps.device_id").
-					Where("devices.username = ? AND (apps.iname = ? OR apps.name = ?)", cleanOwner, cleanID, cleanID).
-					First(&dbApp).Error
-				if err == nil && dbApp.Path != nil && *dbApp.Path != "" {
-					base, rel, err := splitAppPath(cleanOwner, *dbApp.Path)
-					if err != nil {
-						return ""
-					}
-					p, err := securejoin.SecureJoin(filepath.Join(s.DataDir, base), rel)
-					if err == nil {
-						if fi, err := os.Stat(p); err == nil {
-							if fi.IsDir() {
-								return p
-							}
-							return filepath.Dir(p)
-						}
-					}
-				}
+	if s.DB != nil {
+		var dbApp data.App
+		err := s.DB.Joins("JOIN devices ON devices.id = apps.device_id").
+			Where("devices.username = ? AND (apps.iname = ? OR apps.name = ?)", ownerUsername, cleanID, cleanID).
+			First(&dbApp).Error
+		if err == nil && dbApp.Path != nil && *dbApp.Path != "" {
+			if src, err := s.openAppSource(ownerUsername, *dbApp.Path); err == nil {
+				return src
 			}
 		}
 	}
 
-	return ""
+	return nil
+}
+
+// findCachedSystemApp opens the first cached system app matching cleanID or baseName.
+func (s *Server) findCachedSystemApp(cleanID, baseName string) *appSource {
+	s.systemAppsCacheMutex.RLock()
+	defer s.systemAppsCacheMutex.RUnlock()
+
+	for _, meta := range s.systemAppsCache {
+		if meta.ID == cleanID || meta.PackageName == cleanID || filepath.Base(meta.Path) == cleanID || meta.ID == baseName {
+			if src, err := s.openAppSource("", meta.Path); err == nil {
+				return src
+			}
+		}
+	}
+	return nil
 }
 
 // resolveSoundOwnerUsername determines the authorized owner username for a sound request
@@ -340,31 +364,22 @@ func (s *Server) handleUnifiedSound(w http.ResponseWriter, r *http.Request) {
 	// 1. If appId is provided (and not "default" or "custom"), look in the app's directory
 	if appID != "" && appID != "default" && appID != "custom" {
 		ownerUsername := s.resolveSoundOwnerUsername(r)
-		appDir := s.findUserAppDir(appID, ownerUsername)
-		if appDir != "" {
-			filePath, err := securejoin.SecureJoin(appDir, filename)
-			if err == nil {
-				if fi, err := os.Stat(filePath); err == nil && !fi.IsDir() {
-					if ownerUsername != "" {
-						w.Header().Set("Cache-Control", "private, max-age=3600")
-					} else {
-						w.Header().Set("Cache-Control", "public, max-age=3600")
-					}
-					http.ServeFile(w, r, filePath)
-					return
-				}
+		if src := s.findAppSource(appID, ownerUsername); src != nil {
+			defer func() { _ = src.Close() }()
+
+			cacheControl := "public, max-age=3600"
+			if ownerUsername != "" {
+				cacheControl = "private, max-age=3600"
+			}
+			if serveRootFile(w, r, src.Root, filename, cacheControl) {
+				return
 			}
 		}
 	}
 
 	// 2. No appId: check custom uploaded sounds
-	customPath, err := securejoin.SecureJoin(s.SoundsDir(), filename)
-	if err == nil {
-		if fi, err := os.Stat(customPath); err == nil && !fi.IsDir() {
-			w.Header().Set("Cache-Control", "public, max-age=3600")
-			http.ServeFile(w, r, customPath)
-			return
-		}
+	if s.serveCustomSound(w, r, filename) {
+		return
 	}
 
 	// 3. Fallback to built-in static sounds embedded in web.Assets
@@ -459,13 +474,8 @@ func (s *Server) ResolveSoundPayload(device *data.Device, baseURL string, soundI
 
 	// Match custom sound (e.g. "custom:doorbell.mp3" or "doorbell.mp3")
 	customFilename := strings.TrimPrefix(cleanID, "custom:")
-	if audioCap == data.AudioCapFull {
-		customPath, err := securejoin.SecureJoin(s.SoundsDir(), customFilename)
-		if err == nil {
-			if _, err := os.Stat(customPath); err == nil {
-				return fmt.Sprintf("%s/static/custom_sounds/%s", trimmedBase, url.PathEscape(customFilename))
-			}
-		}
+	if audioCap == data.AudioCapFull && s.customSoundExists(customFilename) {
+		return fmt.Sprintf("%s/static/custom_sounds/%s", trimmedBase, url.PathEscape(customFilename))
 	}
 
 	return ""
