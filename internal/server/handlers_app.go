@@ -2464,9 +2464,11 @@ func (s *Server) handleDeleteUpload(w http.ResponseWriter, r *http.Request) {
 
 	userAppsPath := filepath.Join(s.DataDir, "users", userWithDevices.Username, "apps")
 	appName := strings.TrimSuffix(filename, filepath.Ext(filename))
-	appDir, err := securejoin.SecureJoin(userAppsPath, appName)
+	// userAppDir rejects ".", ".." and dot-prefixed names, so a ".." filename
+	// can never resolve to (and remove) the user's parent directory.
+	appDir, err := userAppDir(userAppsPath, appName)
 	if err != nil {
-		slog.Warn("Path traversal attempt blocked", "error", err)
+		slog.Warn("Rejected invalid upload name in delete", "filename", filename, "error", err)
 		http.Error(w, "Invalid path", http.StatusBadRequest)
 		return
 	}

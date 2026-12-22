@@ -2116,3 +2116,52 @@ func TestHandleCommunityAppInstallGetNotesUnofficialStore(t *testing.T) {
 	s.Config.SystemAppsRepo = "https://github.com/tronbyt/apps.git"
 	assert.NotContains(t, render(), "uses its own app store")
 }
+
+func TestHandleDeleteUpload(t *testing.T) {
+	s := newTestServer(t)
+
+	user := data.User{Username: "testuser"}
+	s.DB.Create(&user)
+	device := data.Device{ID: "testdevice", Username: "testuser"}
+	s.DB.Create(&device)
+
+	userDir := filepath.Join(s.DataDir, "users", "testuser")
+	appDir := filepath.Join(userDir, "apps", "myapp")
+	require.NoError(t, os.MkdirAll(appDir, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(appDir, "myapp.star"), []byte("load()"), 0644))
+	// A sibling of the apps dir must survive any delete request.
+	sentinel := filepath.Join(userDir, "keepme.txt")
+	require.NoError(t, os.WriteFile(sentinel, []byte("keep"), 0644))
+
+	deleteUpload := func(t *testing.T, filename string) *httptest.ResponseRecorder {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, "/devices/testdevice/uploads/"+filename+"/delete", nil)
+		req.SetPathValue("filename", filename)
+		ctx := context.WithValue(req.Context(), userContextKey, &user)
+		ctx = context.WithValue(ctx, deviceContextKey, &device)
+		req = req.WithContext(ctx)
+
+		rr := httptest.NewRecorder()
+		s.handleDeleteUpload(rr, req)
+		return rr
+	}
+
+	t.Run("dotdot filename must not remove the user directory", func(t *testing.T) {
+		rr := deleteUpload(t, "..")
+		assert.Equal(t, http.StatusBadRequest, rr.Code)
+		assert.FileExists(t, sentinel, "the user directory must not be removed")
+	})
+
+	t.Run("dot filename is rejected", func(t *testing.T) {
+		rr := deleteUpload(t, ".")
+		assert.Equal(t, http.StatusBadRequest, rr.Code)
+		assert.FileExists(t, sentinel)
+	})
+
+	t.Run("a real upload directory is removed", func(t *testing.T) {
+		rr := deleteUpload(t, "myapp.star")
+		assert.Equal(t, http.StatusSeeOther, rr.Code)
+		assert.NoDirExists(t, appDir)
+		assert.FileExists(t, sentinel)
+	})
+}
