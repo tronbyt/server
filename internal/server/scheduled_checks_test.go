@@ -14,6 +14,7 @@ import (
 	"tronbyt-server/internal/data"
 
 	"github.com/go-git/go-git/v6"
+	"github.com/go-git/go-git/v6/config"
 	"github.com/go-git/go-git/v6/plumbing/object"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -270,6 +271,13 @@ func newAppsSourceRepo(t *testing.T) string {
 	path := t.TempDir()
 	r, err := git.PlainInit(path, false)
 	require.NoError(t, err)
+
+	// Ignore a developer's global commit.gpgSign; these commits have no signer.
+	cfg, err := r.Config()
+	require.NoError(t, err)
+	cfg.Commit.GpgSign = config.NewOptBool(false)
+	require.NoError(t, r.SetConfig(cfg))
+
 	require.NoError(t, os.WriteFile(filepath.Join(path, "README.md"), []byte("apps"), 0o644))
 	w, err := r.Worktree()
 	require.NoError(t, err)

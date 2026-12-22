@@ -28,6 +28,13 @@ func newSourceRepo(t *testing.T) *sourceRepo {
 	path := t.TempDir()
 	r, err := git.PlainInit(path, false)
 	require.NoError(t, err)
+
+	// Ignore a developer's global commit.gpgSign; these commits have no signer.
+	cfg, err := r.Config()
+	require.NoError(t, err)
+	cfg.Commit.GpgSign = config.NewOptBool(false)
+	require.NoError(t, r.SetConfig(cfg))
+
 	s := &sourceRepo{t: t, path: path, repo: r}
 	s.commitFile("default.txt", "initial")
 
