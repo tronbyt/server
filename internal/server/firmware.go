@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -21,8 +22,6 @@ import (
 	"tronbyt-server/internal/firmware"
 
 	"log/slog"
-
-	securejoin "github.com/cyphar/filepath-securejoin"
 
 	"golang.org/x/mod/semver"
 
@@ -96,6 +95,76 @@ func validFirmwareVersionTag(version string) bool {
 		return true
 	}
 	return firmwareVersionTagPattern.MatchString(version)
+}
+
+// errInvalidFirmwareVersion is returned for versions that can't name a release directory.
+var errInvalidFirmwareVersion = errors.New("invalid firmware version")
+
+// openFirmwareRoot opens the firmware directory as an os.Root, creating it if needed.
+func (s *Server) openFirmwareRoot() (*os.Root, error) {
+	return openOrCreateRoot(filepath.Join(s.DataDir, "firmware"))
+}
+
+// openFirmwareReleaseRoot opens a downloaded release's directory as an os.Root.
+// It returns fs.ErrNotExist when the version hasn't been downloaded.
+func (s *Server) openFirmwareReleaseRoot(version string) (*os.Root, error) {
+	if !validFirmwareVersionTag(version) {
+		return nil, errInvalidFirmwareVersion
+	}
+	releasesRoot, err := os.OpenRoot(filepath.Join(s.DataDir, "firmware", "releases"))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = releasesRoot.Close() }()
+	return releasesRoot.OpenRoot(version)
+}
+
+// readFirmwareReleaseInfo reads the first usable cached release metadata file among names.
+func (s *Server) readFirmwareReleaseInfo(version string, names ...string) *FirmwareReleaseInfo {
+	root, err := s.openFirmwareReleaseRoot(version)
+	if err != nil {
+		return nil // not downloaded yet
+	}
+	defer func() { _ = root.Close() }()
+
+	for _, name := range names {
+		b, err := root.ReadFile(name)
+		if err != nil {
+			continue
+		}
+		var info FirmwareReleaseInfo
+		if err := json.Unmarshal(b, &info); err == nil && (info.Body != "" || info.TagName != "") {
+			return &info
+		}
+	}
+	return nil
+}
+
+// writeFirmwareReleaseInfo caches release metadata under each of names, creating the release's directory if needed.
+func (s *Server) writeFirmwareReleaseInfo(version string, info FirmwareReleaseInfo, names ...string) error {
+	if !validFirmwareVersionTag(version) {
+		return errInvalidFirmwareVersion
+	}
+	b, err := json.Marshal(info)
+	if err != nil {
+		return err
+	}
+
+	root, err := openOrCreateRoot(filepath.Join(s.DataDir, "firmware", "releases"))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+
+	if err := root.MkdirAll(version, 0755); err != nil {
+		return err
+	}
+	for _, name := range names {
+		if err := root.WriteFile(path.Join(version, name), b, 0644); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func compareFirmwareVersionDesc(a, b string) int {
@@ -748,11 +817,6 @@ func (s *Server) GetFirmwareReleaseInfoForDevice(device *data.Device, version st
 		return nil, errors.New("invalid version")
 	}
 
-	versionDir, err := securejoin.SecureJoin(filepath.Join(s.DataDir, "firmware", "releases"), cleanVersion)
-	if err != nil {
-		return nil, err
-	}
-
 	isTronberry := isTronberryDevice(device)
 	targetRepo := "firmware-esp32"
 	if isTronberry {
@@ -760,20 +824,8 @@ func (s *Server) GetFirmwareReleaseInfoForDevice(device *data.Device, version st
 	}
 
 	// 1. Check local repo-specific release file, then fallback to release.json
-	repoSpecificPath := filepath.Join(versionDir, fmt.Sprintf("release-%s.json", targetRepo))
-	if data, err := os.ReadFile(repoSpecificPath); err == nil {
-		var info FirmwareReleaseInfo
-		if err := json.Unmarshal(data, &info); err == nil && (info.Body != "" || info.TagName != "") {
-			return &info, nil
-		}
-	}
-
-	releasePath := filepath.Join(versionDir, "release.json")
-	if data, err := os.ReadFile(releasePath); err == nil {
-		var info FirmwareReleaseInfo
-		if err := json.Unmarshal(data, &info); err == nil && (info.Body != "" || info.TagName != "") {
-			return &info, nil
-		}
+	if info := s.readFirmwareReleaseInfo(cleanVersion, fmt.Sprintf("release-%s.json", targetRepo), "release.json"); info != nil {
+		return info, nil
 	}
 
 	// 2. Fetch from GitHub API (try device-specific repo first)
@@ -806,11 +858,8 @@ func (s *Server) GetFirmwareReleaseInfoForDevice(device *data.Device, version st
 		if resp.StatusCode == http.StatusOK {
 			var info FirmwareReleaseInfo
 			if err := json.NewDecoder(resp.Body).Decode(&info); err == nil {
-				if err := os.MkdirAll(versionDir, 0755); err == nil {
-					if metaBytes, err := json.Marshal(info); err == nil {
-						_ = os.WriteFile(filepath.Join(versionDir, fmt.Sprintf("release-%s.json", r)), metaBytes, 0644)
-						_ = os.WriteFile(releasePath, metaBytes, 0644)
-					}
+				if err := s.writeFirmwareReleaseInfo(cleanVersion, info, fmt.Sprintf("release-%s.json", r), "release.json"); err != nil {
+					slog.Warn("Failed to cache firmware release info", "version", cleanVersion, "error", err)
 				}
 				return &info
 			}
@@ -991,9 +1040,9 @@ func (s *Server) handleFirmwareGeneratePost(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "No firmware versions available", http.StatusInternalServerError)
 		return
 	}
-	firmwareDir, err := securejoin.SecureJoin(filepath.Join(s.DataDir, "firmware", "releases"), version)
-	if err != nil {
-		slog.Error("Failed to resolve firmware directory", "error", err)
+
+	releaseRoot, err := s.openFirmwareReleaseRoot(version)
+	if errors.Is(err, errInvalidFirmwareVersion) {
 		http.Error(w, "Invalid version", http.StatusBadRequest)
 		return
 	}
@@ -1001,12 +1050,16 @@ func (s *Server) handleFirmwareGeneratePost(w http.ResponseWriter, r *http.Reque
 	var binData []byte
 	var filename string
 
-	if otaOnly {
-		binData, err = firmware.Generate(firmwareDir, device.Type, ssid, password, imgURL, swapColors)
-		filename = fmt.Sprintf("%s-firmware.bin", device.Name)
-	} else {
-		binData, err = firmware.GenerateMerged(firmwareDir, device.Type, ssid, password, imgURL, swapColors)
-		filename = fmt.Sprintf("%s-merged.bin", device.Name)
+	if err == nil {
+		defer func() { _ = releaseRoot.Close() }()
+
+		if otaOnly {
+			binData, err = firmware.Generate(releaseRoot, device.Type, ssid, password, imgURL, swapColors)
+			filename = fmt.Sprintf("%s-firmware.bin", device.Name)
+		} else {
+			binData, err = firmware.GenerateMerged(releaseRoot, device.Type, ssid, password, imgURL, swapColors)
+			filename = fmt.Sprintf("%s-merged.bin", device.Name)
+		}
 	}
 
 	if err != nil {
@@ -1182,12 +1235,13 @@ func (s *Server) handleTriggerOTA(w http.ResponseWriter, r *http.Request) {
 			}()
 
 			// Save to temp file in firmware dir
-			firmwareDir := filepath.Join(s.DataDir, "firmware")
-			if err := os.MkdirAll(firmwareDir, 0755); err != nil {
-				slog.Error("Failed to create firmware dir", "error", err)
+			root, err := s.openFirmwareRoot()
+			if err != nil {
+				slog.Error("Failed to open firmware dir", "error", err)
 				http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 				return
 			}
+			defer func() { _ = root.Close() }()
 
 			// Use a random filename to avoid conflicts and caching
 			randomStr, err := generateSecureToken(8)
@@ -1197,9 +1251,8 @@ func (s *Server) handleTriggerOTA(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			tempFilename := fmt.Sprintf("custom_%s_%s.bin", device.ID, randomStr)
-			tempFilePath := filepath.Join(firmwareDir, tempFilename)
 
-			out, err := os.Create(tempFilePath)
+			out, err := root.Create(tempFilename)
 			if err != nil {
 				slog.Error("Failed to create temp firmware file", "error", err)
 				http.Error(w, "Internal Server Error", http.StatusInternalServerError)
@@ -1241,16 +1294,17 @@ func (s *Server) handleTriggerOTA(w http.ResponseWriter, r *http.Request) {
 		}
 
 		// Check if file exists in the versioned directory
-		firmwareBase := filepath.Join(s.DataDir, "firmware", "releases")
-		versionDir, err := securejoin.SecureJoin(firmwareBase, version)
-		if err != nil {
-			slog.Error("Failed to resolve firmware version directory", "version", version, "error", err)
+		releaseRoot, err := s.openFirmwareReleaseRoot(version)
+		if errors.Is(err, errInvalidFirmwareVersion) {
 			s.flashAndRedirect(w, r, "Invalid firmware version.", fmt.Sprintf("/devices/%s/update", device.ID), http.StatusSeeOther)
 			return
 		}
-
-		firmwarePath := filepath.Join(versionDir, binName)
-		if _, err := os.Stat(firmwarePath); os.IsNotExist(err) {
+		if err == nil {
+			defer func() { _ = releaseRoot.Close() }()
+			_, err = releaseRoot.Stat(binName)
+		}
+		if err != nil {
+			slog.Warn("Firmware binary not available", "version", version, "file", binName, "error", err)
 			s.flashAndRedirect(w, r, fmt.Sprintf("Firmware binary not found for version %s.", version), fmt.Sprintf("/devices/%s/update", device.ID), http.StatusSeeOther)
 			return
 		}

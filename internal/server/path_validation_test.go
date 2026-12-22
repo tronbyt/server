@@ -178,15 +178,10 @@ func TestHandleUploadAppPost_RejectsDotNames(t *testing.T) {
 	}
 }
 
-func TestUserAppDir(t *testing.T) {
-	root := t.TempDir()
+func TestValidateUploadName(t *testing.T) {
+	require.NoError(t, validateUploadName("myapp"))
 
-	dir, err := userAppDir(root, "myapp")
-	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(root, "myapp"), dir)
-
-	for _, name := range []string{"", " ", ".", "..", ".hidden", "../other"} {
-		_, err := userAppDir(root, name)
-		assert.Error(t, err, "app name %q", name)
+	for _, name := range []string{"", " ", ".", "..", ".hidden", "../other", "a/b"} {
+		assert.Error(t, validateUploadName(name), "app name %q", name)
 	}
 }

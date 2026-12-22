@@ -62,19 +62,18 @@ func (s *Server) serveDeviceImage(w http.ResponseWriter, r *http.Request, device
 	}
 	defer func() { _ = root.Close() }()
 
-	f, err := root.Open(name)
+	return serveRootFile(w, r, root, name, "")
+}
+
+// openPushedImageRoot opens the device's directory of pushed images.
+// It returns fs.ErrNotExist when nothing has been pushed yet.
+func (s *Server) openPushedImageRoot(deviceID string) (*os.Root, error) {
+	root, err := s.openDeviceImageRoot(deviceID)
 	if err != nil {
-		return false
+		return nil, err
 	}
-	defer func() { _ = f.Close() }()
-
-	info, err := f.Stat()
-	if err != nil || info.IsDir() {
-		return false
-	}
-
-	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
-	return true
+	defer func() { _ = root.Close() }()
+	return root.OpenRoot("pushed")
 }
 
 // validInstallationID reports whether id can name an installation's files.

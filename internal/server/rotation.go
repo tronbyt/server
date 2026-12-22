@@ -3,9 +3,9 @@ package server
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -17,18 +17,54 @@ import (
 	"gorm.io/gorm"
 )
 
+// ephemeralPushNames lists the queued one-off pushes ("__*.webp") in root, sorted by name.
+func ephemeralPushNames(root *os.Root) []string {
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "__") && strings.HasSuffix(entry.Name(), ".webp") && !entry.IsDir() {
+			names = append(names, entry.Name())
+		}
+	}
+	return names
+}
+
 func (s *Server) hasEphemeralPushed(deviceID string) bool {
-	pushedDir := filepath.Join(s.DataDir, "webp", deviceID, "pushed")
-	entries, err := os.ReadDir(pushedDir)
+	root, err := s.openPushedImageRoot(deviceID)
 	if err != nil {
 		return false
 	}
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), "__") && strings.HasSuffix(entry.Name(), ".webp") && !entry.IsDir() {
-			return true
+	defer func() { _ = root.Close() }()
+	return len(ephemeralPushNames(root)) > 0
+}
+
+// takeEphemeralPush returns the oldest queued one-off push and deletes it, or nil if there is none.
+func (s *Server) takeEphemeralPush(deviceID string) []byte {
+	root, err := s.openPushedImageRoot(deviceID)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = root.Close() }()
+
+	// Names start with a timestamp, so the first is the oldest.
+	for _, name := range ephemeralPushNames(root) {
+		imgData, readErr := root.ReadFile(name)
+		if readErr != nil {
+			// If reading failed, clean it up and try the next one
+			slog.Warn("Failed to read ephemeral image, cleaning up", "device_id", deviceID, "name", name, "error", readErr)
+		}
+		// Delete only the one served; coalesceID handles dedup at write time
+		if err := root.Remove(name); err != nil {
+			slog.Warn("Failed to remove ephemeral image", "device_id", deviceID, "name", name, "error", err)
+		}
+		if readErr == nil {
+			return imgData
 		}
 	}
-	return false
+	return nil
 }
 
 // GetNextAppImageHTTP picks what a device should display next, with support for
@@ -123,37 +159,8 @@ func (s *Server) GetNextAppImage(ctx context.Context, device *data.Device, user 
 	// 1. Check Pushed Ephemeral Images (__*)
 	// Serve the oldest and delete only that one. Anonymous pushes accumulate
 	// unbounded; callers should use coalesceID to limit queue depth.
-	pushedDir := filepath.Join(s.DataDir, "webp", device.ID, "pushed")
-	if entries, err := os.ReadDir(pushedDir); err == nil {
-		var ephemeral []os.DirEntry
-		for _, entry := range entries {
-			if strings.HasPrefix(entry.Name(), "__") && strings.HasSuffix(entry.Name(), ".webp") && !entry.IsDir() {
-				ephemeral = append(ephemeral, entry)
-			}
-		}
-		if len(ephemeral) > 0 {
-			// Sort ascending by name (lower timestamp = older)
-			sort.Slice(ephemeral, func(i, j int) bool {
-				return ephemeral[i].Name() < ephemeral[j].Name()
-			})
-
-			for _, entry := range ephemeral {
-				entryPath := filepath.Join(pushedDir, entry.Name())
-				imgData, err := os.ReadFile(entryPath)
-				if err == nil {
-					// Delete only the one served; coalesceID handles dedup at write time
-					if err := os.Remove(entryPath); err != nil {
-						slog.Warn("Failed to remove ephemeral image", "path", entryPath, "error", err)
-					}
-					return imgData, nil, nil
-				}
-				// If reading failed, clean it up and try the next one
-				slog.Warn("Failed to read ephemeral image, cleaning up", "path", entryPath, "error", err)
-				if err := os.Remove(entryPath); err != nil {
-					slog.Warn("Failed to remove broken ephemeral image", "path", entryPath, "error", err)
-				}
-			}
-		}
+	if imgData := s.takeEphemeralPush(device.ID); imgData != nil {
+		return imgData, nil, nil
 	}
 
 	// Helper to return default image

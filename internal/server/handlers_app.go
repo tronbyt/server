@@ -35,7 +35,6 @@ import (
 	"tronbyt-server/internal/providers"
 	"tronbyt-server/internal/renderer"
 
-	securejoin "github.com/cyphar/filepath-securejoin"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
 	"gopkg.in/yaml.v3"
@@ -704,13 +703,19 @@ func (s *Server) handleAppThumbnail(w http.ResponseWriter, r *http.Request) {
 const externalAppThumbnailDurationMs = 3000
 
 // ensureCleanPreviewCache ensures the provider's preview cache directory exists and is invalidated when marker version changes.
-func (s *Server) ensureCleanPreviewCache(providerName string) string {
-	cacheDir := filepath.Join(s.DataDir, "cache", "previews", providerName)
-	markerFile := filepath.Join(cacheDir, ".previews_v9")
-	if _, err := os.Stat(markerFile); os.IsNotExist(err) {
-		_ = os.RemoveAll(cacheDir)
-		_ = os.MkdirAll(cacheDir, 0755)
-		_ = os.WriteFile(markerFile, []byte("v9"), 0644)
+func (s *Server) ensureCleanPreviewCache(providerName string) {
+	root, err := s.openPreviewCacheRoot()
+	if err != nil {
+		slog.Error("Failed to open preview cache", "error", err)
+		return
+	}
+	defer func() { _ = root.Close() }()
+
+	markerFile := path.Join(providerName, ".previews_v9")
+	if _, err := root.Stat(markerFile); errors.Is(err, fs.ErrNotExist) {
+		_ = root.RemoveAll(providerName)
+		_ = root.MkdirAll(providerName, 0755)
+		_ = root.WriteFile(markerFile, []byte("v9"), 0644)
 
 		var providerApps []data.App
 		if s.DB != nil {
@@ -723,7 +728,41 @@ func (s *Server) ensureCleanPreviewCache(providerName string) string {
 			s.cleanupAppChunks(app.DeviceID, &app)
 		}
 	}
-	return cacheDir
+}
+
+// openPreviewCacheRoot opens the external app preview cache, which has one directory per provider.
+// Providers' directories are replaced when the cache is invalidated, so don't keep roots within it open.
+func (s *Server) openPreviewCacheRoot() (*os.Root, error) {
+	return openOrCreateRoot(filepath.Join(s.DataDir, "cache", "previews"))
+}
+
+// readCachedPreview returns an external app's cached preview, or nil if there is none.
+func (s *Server) readCachedPreview(providerName, appID string) []byte {
+	root, err := s.openPreviewCacheRoot()
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = root.Close() }()
+
+	b, err := root.ReadFile(path.Join(providerName, appID+".webp"))
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
+// writeCachedPreview caches an external app's preview. Failures only cost a later re-render, so they are logged.
+func (s *Server) writeCachedPreview(providerName, appID string, b []byte) {
+	root, err := s.openPreviewCacheRoot()
+	if err == nil {
+		defer func() { _ = root.Close() }()
+		if err = root.MkdirAll(providerName, 0755); err == nil {
+			err = root.WriteFile(path.Join(providerName, appID+".webp"), b, 0644)
+		}
+	}
+	if err != nil {
+		slog.Warn("Failed to cache external app preview", "provider", providerName, "app", appID, "error", err)
+	}
 }
 
 // serveExternalAppThumbnail handles HTTP requests to serve or render thumbnail previews of external apps.
@@ -733,18 +772,13 @@ func (s *Server) serveExternalAppThumbnail(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "Invalid app ID", http.StatusBadRequest)
 		return
 	}
-	cacheDir := s.ensureCleanPreviewCache(provider.Name())
-	cacheFile, err := securejoin.SecureJoin(cacheDir, safeAppID+".webp")
-	if err != nil {
-		http.Error(w, "Invalid cache file path", http.StatusBadRequest)
-		return
-	}
+	s.ensureCleanPreviewCache(provider.Name())
 
 	forceRefresh := r.URL.Query().Get("refresh") == "true"
 
 	// 1. Serve from disk cache if available and not explicitly refreshing
 	if !forceRefresh {
-		if b, err := os.ReadFile(cacheFile); err == nil && len(b) > 0 {
+		if b := s.readCachedPreview(provider.Name(), safeAppID); len(b) > 0 {
 			s.serveThumbnailBytes(w, r, b)
 			return
 		}
@@ -755,7 +789,7 @@ func (s *Server) serveExternalAppThumbnail(w http.ResponseWriter, r *http.Reques
 	val, err, _ := s.thumbnailSingleFlight.Do(key, func() (any, error) {
 		// Re-check disk cache inside singleflight
 		if !forceRefresh {
-			if b, err := os.ReadFile(cacheFile); err == nil && len(b) > 0 {
+			if b := s.readCachedPreview(provider.Name(), safeAppID); len(b) > 0 {
 				return b, nil
 			}
 		}
@@ -777,8 +811,7 @@ func (s *Server) serveExternalAppThumbnail(w http.ResponseWriter, r *http.Reques
 			return nil, fmt.Errorf("rendering external app thumbnail: %w", err)
 		}
 
-		_ = os.MkdirAll(cacheDir, 0755)
-		_ = os.WriteFile(cacheFile, chunks[0].WebPBytes, 0644)
+		s.writeCachedPreview(provider.Name(), safeAppID, chunks[0].WebPBytes)
 		return chunks[0].WebPBytes, nil
 	})
 
@@ -814,7 +847,7 @@ func (s *Server) serveThumbnailBytes(w http.ResponseWriter, r *http.Request, b [
 
 // warmExternalAppThumbnails asynchronously pre-renders thumbnails for discovered external apps.
 func (s *Server) warmExternalAppThumbnails(provider providers.ExternalAppProvider, apps []providers.ExternalAppMeta) {
-	cacheDir := s.ensureCleanPreviewCache(provider.Name())
+	s.ensureCleanPreviewCache(provider.Name())
 	s.backgroundRenders.Go(func() {
 		for _, app := range apps {
 			if app.Disabled {
@@ -824,16 +857,12 @@ func (s *Server) warmExternalAppThumbnails(provider providers.ExternalAppProvide
 			if err != nil {
 				continue
 			}
-			cacheFile, err := securejoin.SecureJoin(cacheDir, safeAppID+".webp")
-			if err != nil {
-				continue
-			}
-			if _, err := os.Stat(cacheFile); err == nil {
+			if len(s.readCachedPreview(provider.Name(), safeAppID)) > 0 {
 				continue // already cached
 			}
 			key := fmt.Sprintf("%s:%s", provider.Name(), safeAppID)
 			_, _, _ = s.thumbnailSingleFlight.Do(key, func() (any, error) {
-				if b, err := os.ReadFile(cacheFile); err == nil && len(b) > 0 {
+				if b := s.readCachedPreview(provider.Name(), safeAppID); len(b) > 0 {
 					return b, nil
 				}
 				ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -850,8 +879,7 @@ func (s *Server) warmExternalAppThumbnails(provider providers.ExternalAppProvide
 				if err != nil || len(chunks) == 0 || len(chunks[0].WebPBytes) == 0 {
 					return nil, err
 				}
-				_ = os.MkdirAll(cacheDir, 0755)
-				_ = os.WriteFile(cacheFile, chunks[0].WebPBytes, 0644)
+				s.writeCachedPreview(provider.Name(), safeAppID, chunks[0].WebPBytes)
 				return chunks[0].WebPBytes, nil
 			})
 		}
@@ -2113,14 +2141,11 @@ func (s *Server) handleUploadAppPost(w http.ResponseWriter, r *http.Request) {
 
 	appName := strings.TrimSuffix(filename, ext)
 
-	userAppsDir := filepath.Join(s.DataDir, "users", user.Username, "apps")
-	appDir, err := userAppDir(userAppsDir, appName)
-	if err != nil {
+	if err := validateUploadName(appName); err != nil {
 		slog.Warn("Rejected upload with invalid app name", "filename", filename, "error", err)
 		http.Error(w, "Invalid app name", http.StatusBadRequest)
 		return
 	}
-	previewDir := appDir
 
 	// Handle zip files specifically
 	if ext == ".zip" {
@@ -2131,14 +2156,22 @@ func (s *Server) handleUploadAppPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := os.MkdirAll(appDir, 0755); err != nil {
+	appsRoot, err := s.openUserAppsRoot(user.Username)
+	if err != nil {
+		slog.Error("Failed to open user apps dir", "error", err)
+		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+		return
+	}
+	defer func() { _ = appsRoot.Close() }()
+
+	if err := appsRoot.MkdirAll(appName, 0755); err != nil {
 		slog.Error("Failed to create app dir", "error", err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
 	}
 
-	dstPath := filepath.Join(appDir, filename)
-	dst, err := os.Create(dstPath)
+	dstPath := path.Join(appName, filename)
+	dst, err := appsRoot.Create(dstPath)
 	if err != nil {
 		slog.Error("Failed to create dest file", "error", err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
@@ -2159,11 +2192,11 @@ func (s *Server) handleUploadAppPost(w http.ResponseWriter, r *http.Request) {
 
 	switch ext {
 	case ".star":
-		imgBytes, _, err := s.renderAppAtPath(r.Context(), device, dstPath)
+		imgBytes, _, err := s.renderUploadedApp(r.Context(), device, appsRoot, dstPath)
 
 		if err == nil && len(imgBytes) > 0 {
-			previewPath := filepath.Join(previewDir, fmt.Sprintf("%s.webp", appName))
-			if err := os.WriteFile(previewPath, imgBytes, 0644); err != nil {
+			previewPath := path.Join(appName, appName+".webp")
+			if err := appsRoot.WriteFile(previewPath, imgBytes, 0644); err != nil {
 				slog.Error("Failed to write preview image", "error", err)
 			}
 		} else {
@@ -2174,26 +2207,37 @@ func (s *Server) handleUploadAppPost(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, fmt.Sprintf("/devices/%s/addapp", device.ID), http.StatusSeeOther)
 }
 
-// userAppDir returns the directory for one uploaded app inside userAppsDir.
-// The app name must be non-empty, must not start with a dot, and must
-// resolve to a subdirectory of userAppsDir.
-func userAppDir(userAppsDir, appName string) (string, error) {
-	if strings.TrimSpace(appName) == "" || strings.HasPrefix(appName, ".") {
-		return "", fmt.Errorf("invalid app name %q", appName)
+// validateUploadName checks that an uploaded app's name can be used as its directory.
+// It must be a single path component and must not start with a dot, so it can't
+// refer to the apps directory itself or its parent.
+func validateUploadName(appName string) error {
+	if strings.TrimSpace(appName) == "" || strings.HasPrefix(appName, ".") || !isSinglePathComponent(appName) {
+		return fmt.Errorf("invalid app name %q", appName)
 	}
-	appDir, err := securejoin.SecureJoin(userAppsDir, appName)
-	if err != nil {
-		return "", err
-	}
-	if appDir == filepath.Clean(userAppsDir) {
-		return "", fmt.Errorf("app name %q resolves to the apps directory", appName)
-	}
-	return appDir, nil
+	return nil
 }
 
-func (s *Server) parseManifest(tempExtractDir string) (string, error) {
-	manifestPath := filepath.Join(tempExtractDir, "manifest.yaml")
-	data, err := os.ReadFile(manifestPath)
+// openUserAppsRoot opens the user's directory of uploaded apps, creating it if needed.
+func (s *Server) openUserAppsRoot(username string) (*os.Root, error) {
+	if !isSinglePathComponent(username) {
+		return nil, fmt.Errorf("invalid username for apps directory: %q", username)
+	}
+
+	dataRoot, err := os.OpenRoot(s.DataDir)
+	if err != nil {
+		return nil, fmt.Errorf("opening data dir: %w", err)
+	}
+	defer func() { _ = dataRoot.Close() }()
+
+	dir := path.Join("users", username, "apps")
+	if err := dataRoot.MkdirAll(dir, 0755); err != nil {
+		return nil, fmt.Errorf("creating %s: %w", dir, err)
+	}
+	return dataRoot.OpenRoot(dir)
+}
+
+func (s *Server) parseManifest(root *os.Root) (string, error) {
+	data, err := root.ReadFile("manifest.yaml")
 	if err != nil {
 		if !os.IsNotExist(err) {
 			slog.Warn("Failed to read manifest.yaml", "error", err)
@@ -2214,8 +2258,6 @@ func (s *Server) parseManifest(tempExtractDir string) (string, error) {
 }
 
 func (s *Server) handleZipUpload(w http.ResponseWriter, r *http.Request, user *data.User, device *data.Device, file io.Reader, header *multipart.FileHeader, appName string) error {
-	userAppsDir := filepath.Join(s.DataDir, "users", user.Username, "apps")
-
 	tmpDir := s.GetTmpDir()
 
 	// Save the zip file temporarily
@@ -2254,112 +2296,144 @@ func (s *Server) handleZipUpload(w http.ResponseWriter, r *http.Request, user *d
 		}
 	}()
 
+	extractRoot, err := os.OpenRoot(tempExtractDir)
+	if err != nil {
+		slog.Error("Failed to open temp extract dir", "error", err)
+		return err
+	}
+	defer func() { _ = extractRoot.Close() }()
+
 	// Unzip contents to temp dir
-	if err := s.unzip(tempZip.Name(), tempExtractDir); err != nil {
+	if err := unzip(tempZip.Name(), extractRoot); err != nil {
 		slog.Error("Failed to unzip file", "error", err)
 		return err
 	}
 
-	if parsedName, _ := s.parseManifest(tempExtractDir); parsedName != "" {
+	if parsedName, _ := s.parseManifest(extractRoot); parsedName != "" {
 		appName = parsedName
 	}
 
-	// Re-calculate appDir with potentially new appName
-	appDir, err := userAppDir(userAppsDir, appName)
-	if err != nil {
+	// Validate again, since the manifest may have changed appName
+	if err := validateUploadName(appName); err != nil {
 		slog.Warn("Rejected zip upload with invalid app name", "app_name", appName, "error", err)
 		return err
 	}
 
 	// Replace existing directory
-	if err := os.RemoveAll(appDir); err != nil {
-		slog.Error("Failed to remove existing app dir", "path", appDir, "error", err)
+	appsRoot, err := s.openUserAppsRoot(user.Username)
+	if err != nil {
+		slog.Error("Failed to open user apps dir", "error", err)
 		return err
 	}
-	if err := os.MkdirAll(appDir, 0755); err != nil {
+	defer func() { _ = appsRoot.Close() }()
+
+	if err := appsRoot.RemoveAll(appName); err != nil {
+		slog.Error("Failed to remove existing app dir", "app_name", appName, "error", err)
+		return err
+	}
+	if err := appsRoot.MkdirAll(appName, 0755); err != nil {
 		slog.Error("Failed to create app dir", "error", err)
 		return err
 	}
 
-	// Copy files from tempExtractDir to appDir
-	if err := copyDir(tempExtractDir, appDir); err != nil {
+	// Copy the extracted files into the app dir
+	if err := copyToRoot(appsRoot, appName, extractRoot.FS()); err != nil {
 		slog.Error("Failed to copy extracted files", "error", err)
 		return err
 	}
 
-	s.generatePreview(r.Context(), device, appDir, appDir, appName)
+	s.generatePreview(r.Context(), device, appsRoot, appName)
 
 	http.Redirect(w, r, fmt.Sprintf("/devices/%s/addapp", device.ID), http.StatusSeeOther)
 	return nil
 }
 
-func (s *Server) generatePreview(ctx context.Context, device *data.Device, appDir, previewDir, appName string) {
-	// Check for a .webp preview image to copy
-	var webpPath string
-	entries, err := os.ReadDir(appDir)
+// generatePreview makes sure the uploaded app in appsRoot has an "<appName>.webp" preview.
+func (s *Server) generatePreview(ctx context.Context, device *data.Device, appsRoot *os.Root, appName string) {
+	entries, err := fs.ReadDir(appsRoot.FS(), appName)
 	if err != nil {
-		slog.Error("Failed to read app dir for preview generation", "path", appDir, "error", err)
+		slog.Error("Failed to read app dir for preview generation", "app_name", appName, "error", err)
 		return
 	}
+
+	// Check for a .webp preview image to copy
+	previewName := appName + ".webp"
+	var webpName string
 	for _, entry := range entries {
-		if !entry.IsDir() {
-			if strings.HasSuffix(entry.Name(), ".webp") {
-				if webpPath == "" || entry.Name() == appName+".webp" {
-					webpPath = filepath.Join(appDir, entry.Name())
-				}
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".webp") {
+			if webpName == "" || entry.Name() == previewName {
+				webpName = entry.Name()
 			}
 		}
 	}
 
-	previewPath := filepath.Join(previewDir, fmt.Sprintf("%s.webp", appName))
-	if webpPath != "" {
-		// If a webp exists, copy it to preview
-		// Note: The UI expects [AppName].webp in the previews dir
-		if webpPath != previewPath {
-			if err := copyFile(webpPath, previewPath); err != nil {
-				slog.Error("Failed to copy preview image from zip", "error", err)
-			}
-		}
-	} else {
+	// Note: The UI expects [AppName].webp in the app dir
+	previewPath := path.Join(appName, previewName)
+	switch webpName {
+	case previewName:
+		// Already in place
+	case "":
 		// If no webp, try to render the app directory
-		imgBytes, _, err := s.renderAppAtPath(ctx, device, appDir)
+		imgBytes, _, err := s.renderUploadedApp(ctx, device, appsRoot, appName)
 		if err == nil && len(imgBytes) > 0 {
-			if err := os.WriteFile(previewPath, imgBytes, 0644); err != nil {
+			if err := appsRoot.WriteFile(previewPath, imgBytes, 0644); err != nil {
 				slog.Error("Failed to write preview image", "error", err)
 			}
 		} else {
 			slog.Error("Failed to render preview", "error", err)
 		}
+	default:
+		if err := copyFileToRoot(appsRoot, previewPath, appsRoot.FS(), path.Join(appName, webpName)); err != nil {
+			slog.Error("Failed to copy preview image from zip", "error", err)
+		}
 	}
 }
 
-func copyDir(src string, dst string) error {
-	return filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
+// copyToRoot copies the contents of src into the directory dir within root.
+func copyToRoot(root *os.Root, dir string, src fs.FS) error {
+	return fs.WalkDir(src, ".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 
-		relPath, err := filepath.Rel(src, path)
-		if err != nil {
-			return err
+		dst := path.Join(dir, name)
+		if entry.IsDir() {
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			return root.MkdirAll(dst, info.Mode().Perm())
 		}
 
-		dstPath := filepath.Join(dst, relPath)
-
-		if info.IsDir() {
-			return os.MkdirAll(dstPath, info.Mode())
-		}
-
-		if info.Mode()&os.ModeSymlink != 0 {
+		if entry.Type()&fs.ModeSymlink != 0 {
 			// Skip symlinks for safety
 			return nil
 		}
 
-		return copyFile(path, dstPath)
+		return copyFileToRoot(root, dst, src, name)
 	})
 }
 
-func (s *Server) unzip(src, dest string) error {
+// copyFileToRoot copies the file srcName in src to dst within root.
+func copyFileToRoot(root *os.Root, dst string, src fs.FS, srcName string) (err error) {
+	in, err := src.Open(srcName)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+
+	out, err := root.Create(dst)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, out.Close()) }()
+
+	_, err = io.Copy(out, in)
+	return err
+}
+
+// unzip extracts the zip file at src into dest. Entries that would escape dest are an error.
+func unzip(src string, dest *os.Root) error {
 	r, err := zip.OpenReader(src)
 	if err != nil {
 		return err
@@ -2370,24 +2444,21 @@ func (s *Server) unzip(src, dest string) error {
 		}
 	}()
 	for _, f := range r.File {
-		// securejoin to prevent zip slip
-		fpath, err := securejoin.SecureJoin(dest, f.Name)
-		if err != nil {
-			return err
-		}
+		fpath := path.Clean(f.Name)
 
 		if f.FileInfo().IsDir() {
-			if err := os.MkdirAll(fpath, f.Mode()); err != nil {
+			// Zips made without Unix permissions can yield directories we couldn't write into.
+			if err := dest.MkdirAll(fpath, f.Mode().Perm()|0700); err != nil {
 				return err
 			}
 			continue
 		}
 
-		if err = os.MkdirAll(filepath.ToSlash(filepath.Dir(fpath)), 0755); err != nil {
+		if err = dest.MkdirAll(path.Dir(fpath), 0755); err != nil {
 			return err
 		}
 
-		outFile, err := os.OpenFile(fpath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, f.Mode())
+		outFile, err := dest.OpenFile(fpath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, f.Mode().Perm())
 		if err != nil {
 			return err
 		}
@@ -2462,19 +2533,27 @@ func (s *Server) handleDeleteUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	userAppsPath := filepath.Join(s.DataDir, "users", userWithDevices.Username, "apps")
+	// Names like ".." and ".star" would otherwise resolve to the apps directory
+	// itself and remove all of the user's uploads.
 	appName := strings.TrimSuffix(filename, filepath.Ext(filename))
-	// userAppDir rejects ".", ".." and dot-prefixed names, so a ".." filename
-	// can never resolve to (and remove) the user's parent directory.
-	appDir, err := userAppDir(userAppsPath, appName)
-	if err != nil {
+	if err := validateUploadName(appName); err != nil {
 		slog.Warn("Rejected invalid upload name in delete", "filename", filename, "error", err)
 		http.Error(w, "Invalid path", http.StatusBadRequest)
 		return
 	}
 
-	if err := os.RemoveAll(appDir); err != nil {
-		slog.Error("Failed to remove app upload dir", "path", appDir, "error", err)
+	appsRoot, err := s.openUserAppsRoot(userWithDevices.Username)
+	if err != nil {
+		slog.Error("Failed to open user apps dir", "error", err)
+		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+		return
+	}
+	defer func() { _ = appsRoot.Close() }()
+
+	if err := appsRoot.RemoveAll(appName); err != nil {
+		slog.Error("Failed to remove app upload dir", "app_name", appName, "error", err)
+		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+		return
 	}
 
 	http.Redirect(w, r, fmt.Sprintf("/devices/%s/addapp", id), http.StatusSeeOther)

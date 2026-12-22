@@ -71,7 +71,6 @@ func ListSystemApps(dataDir string) ([]AppMetadata, error) {
 	// Now, for each app, try to read from its manifest.yaml (overrides or supplements)
 	for i := range apps {
 		dirName := apps[i].ID // Capture directory name (initially set to ID)
-		appDir := filepath.Join(dataDir, "system-apps", "apps", dirName)
 
 		apps[i].RecommendedInterval = 10
 		loadManifest(appsRoot, path.Join(dirName, "manifest.yaml"), &apps[i].Manifest)
@@ -95,8 +94,7 @@ func ListSystemApps(dataDir string) ([]AppMetadata, error) {
 		if apps[i].Updated != "" {
 			apps[i].Date = apps[i].Updated
 		} else {
-			starPath := filepath.Join(appDir, apps[i].FileName)
-			if info, err := os.Stat(starPath); err == nil {
+			if info, err := appsRoot.Stat(path.Join(dirName, apps[i].FileName)); err == nil {
 				apps[i].Date = info.ModTime().Format("2006-01-02 15:04")
 			}
 		}
@@ -117,14 +115,12 @@ func ListSystemApps(dataDir string) ([]AppMetadata, error) {
 				}
 				for _, ext := range []string{".webp", ".gif", ".png"} {
 					fname := base + ext
-					fpath := filepath.Join(appDir, fname)
-					if _, err := os.Stat(fpath); err == nil {
+					if _, err := appsRoot.Stat(path.Join(dirName, fname)); err == nil {
 						apps[i].Preview = filepath.Join(dirName, fname)
 
 						// Check 2x
 						fname2x := base + "@2x" + ext
-						fpath2x := filepath.Join(appDir, fname2x)
-						if _, err := os.Stat(fpath2x); err == nil {
+						if _, err := appsRoot.Stat(path.Join(dirName, fname2x)); err == nil {
 							apps[i].Preview2x = filepath.Join(dirName, fname2x)
 							apps[i].Supports2x = true
 						}
@@ -135,8 +131,7 @@ func ListSystemApps(dataDir string) ([]AppMetadata, error) {
 						// on a square panel. supports64x64 stays a manifest
 						// assertion.
 						fnameSq := base + "@64x64" + ext
-						fpathSq := filepath.Join(appDir, fnameSq)
-						if _, err := os.Stat(fpathSq); err == nil {
+						if _, err := appsRoot.Stat(path.Join(dirName, fnameSq)); err == nil {
 							apps[i].PreviewSquare = filepath.Join(dirName, fnameSq)
 						}
 						found = true

@@ -605,6 +605,12 @@ func (s *Server) handleImportUserConfig(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	for _, dev := range importedUser.Devices {
+		// Device IDs name files and directories, so they must be a single path component.
+		if !isSinglePathComponent(dev.ID) || strings.ContainsRune(dev.ID, 0) {
+			slog.Error("Imported device has an invalid ID", "device", dev.Name, "id", dev.ID)
+			s.flashAndRedirect(w, r, "Invalid device ID in file", "/settings/admin", http.StatusSeeOther)
+			return
+		}
 		if err := dev.ValidateSchedules(); err != nil {
 			slog.Error("Imported device has an invalid night or dim schedule", "device", dev.Name, "error", err)
 			s.flashAndRedirect(w, r, "Invalid night or dim mode schedule in file", "/settings/admin", http.StatusSeeOther)

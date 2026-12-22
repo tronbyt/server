@@ -12,7 +12,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -27,7 +26,6 @@ import (
 	"tronbyt-server/internal/providers"
 	"tronbyt-server/internal/version"
 
-	securejoin "github.com/cyphar/filepath-securejoin"
 	"github.com/gorilla/sessions"
 	"github.com/nicksnyder/go-i18n/v2/i18n"
 	"golang.org/x/text/language"
@@ -715,15 +713,17 @@ func (s *Server) ensureDeviceImageDir(deviceID string) (string, error) {
 	if !isSinglePathComponent(deviceID) {
 		return "", fmt.Errorf("invalid device ID for webp directory: %q", deviceID)
 	}
-	path, err := securejoin.SecureJoin(filepath.Join(s.DataDir, "webp"), deviceID)
+	webpDir := filepath.Join(s.DataDir, "webp")
+	root, err := openOrCreateRoot(webpDir)
 	if err != nil {
-		return "", fmt.Errorf("failed to securejoin path for device webp directory %s: %w", deviceID, err)
+		return "", fmt.Errorf("failed to open webp directory: %w", err)
 	}
+	defer func() { _ = root.Close() }()
 
-	if err := os.MkdirAll(path, 0755); err != nil {
-		return "", fmt.Errorf("failed to create device webp directory %s: %w", path, err)
+	if err := root.MkdirAll(deviceID, 0755); err != nil {
+		return "", fmt.Errorf("failed to create device webp directory %s: %w", deviceID, err)
 	}
-	return path, nil
+	return filepath.Join(webpDir, deviceID), nil
 }
 
 // ListSystemApps returns a thread-safe copy of the system apps cache.

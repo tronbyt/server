@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path"
 	"path/filepath"
@@ -104,16 +105,34 @@ func (s *Server) openDataRoot(dir string) (*os.Root, error) {
 	return root, nil
 }
 
-// openAppSourcePath opens an app at a trusted filesystem path, such as a fresh upload.
-func openAppSourcePath(p string) (*appSource, error) {
-	dir, name := filepath.Split(filepath.Clean(p))
-	parent, err := os.OpenRoot(dir)
-	if err != nil {
-		return nil, fmt.Errorf("opening %s: %w", dir, err)
+// openOrCreateRoot opens dir as an os.Root, creating it if needed.
+// dir must be a trusted path.
+func openOrCreateRoot(dir string) (*os.Root, error) {
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return nil, err
 	}
-	defer func() { _ = parent.Close() }()
+	return os.OpenRoot(dir)
+}
 
-	return openAppSourceIn(parent, name)
+// serveRootFile serves the file name from root, reporting whether it exists.
+// cacheControl is only set when the file is served, and is skipped when empty.
+func serveRootFile(w http.ResponseWriter, r *http.Request, root *os.Root, name, cacheControl string) bool {
+	f, err := root.Open(name)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+
+	info, err := f.Stat()
+	if err != nil || info.IsDir() {
+		return false
+	}
+
+	if cacheControl != "" {
+		w.Header().Set("Cache-Control", cacheControl)
+	}
+	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
+	return true
 }
 
 // openAppSourceIn opens the app at rel within base.

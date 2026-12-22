@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
-	"os"
 	"path"
 	"path/filepath"
 	"reflect"
@@ -21,7 +20,6 @@ import (
 	"tronbyt-server/internal/chunker"
 	"tronbyt-server/internal/data"
 
-	securejoin "github.com/cyphar/filepath-securejoin"
 	"gorm.io/gorm"
 )
 
@@ -852,16 +850,6 @@ func (s *Server) recordInstallationRender(ctx context.Context, device *data.Devi
 }
 
 func (s *Server) savePushedImage(deviceID, installID, coalesceID string, imgData []byte) error {
-	dir, err := s.ensureDeviceImageDir(deviceID)
-	if err != nil {
-		return fmt.Errorf("failed to get device webp directory: %w", err)
-	}
-
-	dir = filepath.Join(dir, "pushed")
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-
 	var filename string
 	if installID != "" {
 		// Image push with installID: stable filename, always replaces
@@ -882,21 +870,10 @@ func (s *Server) savePushedImage(deviceID, installID, coalesceID string, imgData
 		// At most 1 pending push per coalesceID.
 		// Filename format: __{timestamp}_{coalesceID}.webp
 		// Extract coalesceID by splitting at the first underscore after the "__" prefix.
-		if entries, err := os.ReadDir(dir); err == nil {
-			for _, entry := range entries {
-				name := entry.Name()
-				if !entry.IsDir() && strings.HasPrefix(name, "__") && strings.HasSuffix(name, ".webp") {
-					inner := name[2 : len(name)-5] // strip "__" and ".webp"
-					if _, fileCoalesceID, found := strings.Cut(inner, "_"); found {
-						if fileCoalesceID == coalesceID {
-							if err := os.Remove(filepath.Join(dir, name)); err != nil {
-								slog.Warn("Failed to remove coalesced push", "name", name, "error", err)
-							}
-						}
-					}
-				}
-			}
-		}
+		s.removeEphemeralPushes(deviceID, func(inner string) bool {
+			_, fileCoalesceID, found := strings.Cut(inner, "_")
+			return found && fileCoalesceID == coalesceID
+		})
 		filename = fmt.Sprintf("__%d_%s.webp", time.Now().UnixNano(), coalesceID)
 	} else {
 		// Anonymous push: unbounded ephemeral queue
@@ -923,27 +900,33 @@ func (s *Server) savePushedImage(deviceID, installID, coalesceID string, imgData
 	if installID == "" && coalesceID == "" {
 		go func() {
 			cutoff := time.Now().UnixNano() - 24*int64(time.Hour)
-			if entries, readErr := os.ReadDir(dir); readErr == nil {
-				for _, entry := range entries {
-					name := entry.Name()
-					if !entry.IsDir() && strings.HasPrefix(name, "__") && strings.HasSuffix(name, ".webp") {
-						// Anonymous pushes: __{nanos}.webp (no underscore between __ and .webp suffix)
-						inner := name[2 : len(name)-5]
-						if strings.Contains(inner, "_") {
-							continue // coalesced push, not anonymous
-						}
-						if ts, parseErr := strconv.ParseInt(inner, 10, 64); parseErr == nil && ts < cutoff {
-							if err := os.Remove(filepath.Join(dir, name)); err != nil && !os.IsNotExist(err) {
-								slog.Warn("Failed to remove expired ephemeral image", "name", name, "error", err)
-							}
-						}
-					}
-				}
-			}
+			s.removeEphemeralPushes(deviceID, func(inner string) bool {
+				// Anonymous pushes are __{nanos}.webp; coalesced ones have an underscore, so they don't parse.
+				ts, err := strconv.ParseInt(inner, 10, 64)
+				return err == nil && ts < cutoff
+			})
 		}()
 	}
 
 	return nil
+}
+
+// removeEphemeralPushes deletes the device's queued "__<inner>.webp" pushes for which match(inner) is true.
+func (s *Server) removeEphemeralPushes(deviceID string, match func(inner string) bool) {
+	root, err := s.openPushedImageRoot(deviceID)
+	if err != nil {
+		return // nothing pushed yet
+	}
+	defer func() { _ = root.Close() }()
+
+	for _, name := range ephemeralPushNames(root) {
+		if !match(strings.TrimSuffix(strings.TrimPrefix(name, "__"), ".webp")) {
+			continue
+		}
+		if err := root.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			slog.Warn("Failed to remove ephemeral image", "name", name, "error", err)
+		}
+	}
 }
 
 func (s *Server) ensurePushedApp(ctx context.Context, deviceID, installID string) error {
@@ -1634,12 +1617,8 @@ func (s *Server) qualifyAppSound(appID, soundID string) string {
 			return soundID
 		}
 	}
-	if s != nil {
-		if customPath, err := securejoin.SecureJoin(s.SoundsDir(), soundID); err == nil {
-			if fi, err := os.Stat(customPath); err == nil && !fi.IsDir() {
-				return soundID
-			}
-		}
+	if s != nil && s.customSoundExists(soundID) {
+		return soundID
 	}
 	return fmt.Sprintf("app:%s:%s", appID, soundID)
 }
