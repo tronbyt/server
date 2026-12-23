@@ -170,7 +170,7 @@ The chunking engine automatically validates and partitions images and animations
 | **Tidbyt Gen 1, Gen 2 & ESP32 / S3** | `DeviceTidbytGen1`, `DeviceTidbytGen2`, `DeviceTronbytS3*`, `DeviceMatrixPortal*`, `DeviceWaveshareS3` | **450,000 B** (450 KB) | Governed by byte budget (`0`) | 460,000 B |
 | **Pixoticker** | `DevicePixoticker` | **50,000 B** (50 KB) | Governed by byte budget (`0`) | 60,000 B |
 
-A device can report a smaller limit with `max_chunk_size` (bytes) in its `client_info` message. The server uses it only when it is smaller than the limit above, so a device can ask for smaller chunks but never larger ones. When the reported value changes the effective limit, the device's apps are rendered again so existing chunks are cut to the new size. Devices that don't send it are unaffected.
+A device can report a smaller limit with `max_chunk_size` (bytes) in its `client_info` message. The server uses it only when it is smaller than the limit above, so a device can ask for smaller chunks but never larger ones. Images already stored for a larger limit are split again on the app's next turn, from the stored original (`<app>_full.webp`, or the primary image if it wasn't split). Devices that don't send it are unaffected.
 
 ---
 

@@ -45,7 +45,6 @@ func TestWebsockets_Client(t *testing.T) {
 		Order:       0,
 		DisplayTime: 5,
 		Path:        &path,
-		LastRender:  time.Now(),
 	}
 	assert.NoError(t, s.DB.Create(&app).Error, "Failed to create test app")
 
@@ -145,13 +144,6 @@ func TestWebsockets_Client(t *testing.T) {
 			updatedDevice.Info.MaxChunkSize != nil && *updatedDevice.Info.MaxChunkSize == 40000 &&
 			s.GetMaxChunkSizeForDevice(&updatedDevice) == 40000
 	}, 2*time.Second, 100*time.Millisecond, "Device info was not updated in the database in time")
-
-	// The reported chunk size lowered the limit, so the app is rendered again.
-	assert.Eventually(t, func() bool {
-		var updatedApp data.App
-		s.DB.First(&updatedApp, "device_id = ? AND iname = ?", deviceID, appIname)
-		return updatedApp.LastRender.IsZero()
-	}, 2*time.Second, 100*time.Millisecond, "App render was not invalidated after the chunk size changed")
 
 	// Send ACK to simulate display start
 	displaying := 1

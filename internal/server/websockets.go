@@ -203,7 +203,6 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			// Handle Message
 			if msg.ClientInfo != nil {
 				// Update Device Info
-				chunkSizeBefore := s.GetMaxChunkSizeForDevice(device)
 				device.Info.FirmwareVersion = msg.ClientInfo.FirmwareVersion
 				device.Info.FirmwareType = msg.ClientInfo.FirmwareType
 				if msg.ClientInfo.ProtocolVersion != nil {
@@ -268,17 +267,10 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 				if msg.ClientInfo.MaxChunkSize != nil {
 					device.Info.MaxChunkSize = msg.ClientInfo.MaxChunkSize
 				}
-				// Chunks already rendered for the old limit may be too large
-				// for the device now (and would be skipped): render again.
-				chunkSizeChanged := s.GetMaxChunkSizeForDevice(device) != chunkSizeBefore
 
 				if _, err := gorm.G[data.Device](s.DB).Where("id = ?", device.ID).Update(context.Background(), "info", device.Info); err != nil {
 					slog.Error("Failed to update device info", "error", err)
 				} else {
-					if chunkSizeChanged {
-						slog.Info("Device chunk size changed, rendering apps again", "device", device.ID, "max", s.GetMaxChunkSizeForDevice(device))
-						s.invalidateDeviceAppRenders(context.Background(), &data.Device{ID: device.ID})
-					}
 					s.Broadcaster.Notify(device.ID, nil)
 				}
 			}
@@ -320,6 +312,53 @@ func (s *Server) wsWriteLoop(ctx context.Context, conn *websocket.Conn, initialD
 	lastSentVolume := -1
 	s.sendPendingOTAOnWSConnect(ctx, conn, &device)
 	sendImmediate := false
+
+	// waitForUpdate waits for a device update, or a timeout, before the loop retries.
+	// It returns false when the connection should end.
+	waitForUpdate := func() bool {
+		timer := time.NewTimer(5 * time.Second)
+		defer timer.Stop()
+		select {
+		case val := <-broadcastCh:
+			// Update available - reload device
+			reloadedDevice, err := s.reloadDevice(initialDevice.ID)
+			if err != nil {
+				slog.Error("Device gone", "id", initialDevice.ID, "error", err)
+				return false
+			}
+			device = *reloadedDevice
+
+			switch v := val.(type) {
+			case DeviceCommandMessage:
+				if err := s.writeWSDeviceCommand(ctx, conn, &device, v.Payload); err != nil {
+					slog.Error("Failed to write command to WS", "error", err)
+					return false
+				}
+			case DevicePreviewMessage:
+				pendingPreview = &v
+				sendImmediate = true
+			case *DevicePreviewMessage:
+				pendingPreview = v
+				sendImmediate = true
+			case []byte:
+				if len(v) > 0 {
+					pendingImage = v
+					sendImmediate = true
+				}
+			}
+		case <-timer.C:
+			// Timeout - reload device just in case we missed something
+			reloadedDevice, err := s.reloadDevice(initialDevice.ID)
+			if err != nil {
+				slog.Error("Device gone", "id", initialDevice.ID, "error", err)
+				return false
+			}
+			device = *reloadedDevice
+		case <-stopCh:
+			return false
+		}
+		return true
+	}
 
 	for {
 		select {
@@ -542,50 +581,9 @@ func (s *Server) wsWriteLoop(ctx context.Context, conn *websocket.Conn, initialD
 			if err != nil {
 				slog.Error("Failed to get next app", "error", err)
 
-				// Wait for update or timeout before retrying
-				timer := time.NewTimer(5 * time.Second)
-				select {
-				case val := <-broadcastCh:
-					// Update available - reload device
-					reloadedDevice, err := s.reloadDevice(initialDevice.ID)
-					if err != nil {
-						slog.Error("Device gone", "id", initialDevice.ID, "error", err)
-						return
-					}
-					device = *reloadedDevice
-
-					switch v := val.(type) {
-					case DeviceCommandMessage:
-						if err := s.writeWSDeviceCommand(ctx, conn, &device, v.Payload); err != nil {
-							slog.Error("Failed to write command to WS", "error", err)
-							timer.Stop()
-							return
-						}
-					case DevicePreviewMessage:
-						pendingPreview = &v
-						sendImmediate = true
-					case *DevicePreviewMessage:
-						pendingPreview = v
-						sendImmediate = true
-					case []byte:
-						if len(v) > 0 {
-							pendingImage = v
-							sendImmediate = true
-						}
-					}
-				case <-timer.C:
-					// Timeout - reload device just in case we missed something
-					reloadedDevice, err := s.reloadDevice(initialDevice.ID)
-					if err != nil {
-						slog.Error("Device gone", "id", initialDevice.ID, "error", err)
-						return
-					}
-					device = *reloadedDevice
-				case <-stopCh:
-					timer.Stop()
+				if !waitForUpdate() {
 					return
 				}
-				timer.Stop()
 				continue
 			}
 		}
@@ -660,6 +658,13 @@ func (s *Server) wsWriteLoop(ctx context.Context, conn *websocket.Conn, initialD
 						}
 					}
 				drained:
+
+					// The device may have reported a smaller limit since the sequence started.
+					// The app's next turn splits it again.
+					if maxChunkSize := s.GetMaxChunkSizeForDevice(&device); maxChunkSize > 0 && len(chunk.WebPBytes) > maxChunkSize {
+						slog.Warn("WS chunk exceeds device max buffer size, ending sequence", "device", device.ID, "chunk", chunkIdx, "size", len(chunk.WebPBytes), "max", maxChunkSize)
+						break
+					}
 
 					chunkDwell := max(1, chunk.DurationMs/1000)
 					if err := conn.WriteJSON(map[string]any{"dwell_secs": chunkDwell}); err != nil {
@@ -902,6 +907,9 @@ func (s *Server) wsWriteLoop(ctx context.Context, conn *websocket.Conn, initialD
 		maxChunkSize := s.GetMaxChunkSizeForDevice(&device)
 		if maxChunkSize > 0 && len(imgData) > maxChunkSize {
 			slog.Error("WS image exceeds device max buffer size, skipping", "device", device.ID, "size", len(imgData), "max", maxChunkSize)
+			if !waitForUpdate() {
+				return
+			}
 			continue
 		}
 
