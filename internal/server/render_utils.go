@@ -457,6 +457,9 @@ func (s *Server) rechunkOversized(device *data.Device, app *data.App) {
 	if len(chunks) <= 1 {
 		return
 	}
+	// The splitter's full animation can be stretched to the dwell time. Keep the original for
+	// previews and later splits.
+	chunks[0].FullWebPBytes = original
 	if err := s.saveAppChunks(device.ID, app, chunks); err != nil {
 		slog.Error("Failed to save app chunks", "device", device.ID, "app", app.Iname, "error", err)
 		return
