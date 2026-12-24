@@ -178,6 +178,7 @@ func (s *Server) renderInstalledApp(ctx context.Context, device *data.Device, ap
 func (s *Server) possiblyRender(ctx context.Context, app *data.App, device *data.Device, user *data.User) bool {
 	// 1. Pushed App (Pre-rendered)
 	if app.Pushed {
+		s.rechunkOversized(device, app)
 		if app.AutoPin {
 			s.handleAutoPin(ctx, app, device, user, true)
 		}
@@ -237,6 +238,7 @@ func (s *Server) possiblyRender(ctx context.Context, app *data.App, device *data
 				return false
 			}
 		}
+		s.rechunkOversized(device, app)
 		return true // Exists
 	}
 
@@ -415,7 +417,51 @@ func (s *Server) possiblyRender(ctx context.Context, app *data.App, device *data
 		return success
 	}
 
-	return true // Not time to render yet, assume existing is fine
+	// Not time to render yet, but the device's chunk size limit may have shrunk since the last render
+	s.rechunkOversized(device, app)
+	return true
+}
+
+// rechunkOversized splits an app's stored image again when it was stored for a larger chunk
+// size limit than the device has now. An image that can't be split is left as it is, and
+// rotation shows the default image instead.
+func (s *Server) rechunkOversized(device *data.Device, app *data.App) {
+	if device == nil {
+		return
+	}
+	maxChunkSize := s.GetMaxChunkSizeForDevice(device)
+	stored := s.getAppChunks(device.ID, app)
+	if maxChunkSize <= 0 || !slices.ContainsFunc(stored, func(c chunker.RenderChunk) bool { return len(c.WebPBytes) > maxChunkSize }) {
+		return
+	}
+
+	// A single image is the original. For a chunked one, the original is in the full preview file.
+	original := stored[0].WebPBytes
+	if len(stored) > 1 {
+		var err error
+		if original, err = s.readDeviceImage(device.ID, appFullWebpName(app)); err != nil {
+			slog.Warn("Cannot split app image for a smaller chunk size", "device", device.ID, "app", app.Iname, "error", err)
+			return
+		}
+	}
+
+	targetDurationMs := device.GetEffectiveDwellTime(app) * 1000
+	if app.ShowFullAnimation != nil && *app.ShowFullAnimation {
+		targetDurationMs = 0
+	}
+	chunks, err := chunker.SplitWebPBytesIntoChunks(original, maxChunkSize, s.GetMaxChunkDurationForDevice(device), targetDurationMs)
+	if err != nil {
+		slog.Warn("Failed to split app image for a smaller chunk size", "device", device.ID, "app", app.Iname, "error", err)
+		return
+	}
+	if len(chunks) <= 1 {
+		return
+	}
+	if err := s.saveAppChunks(device.ID, app, chunks); err != nil {
+		slog.Error("Failed to save app chunks", "device", device.ID, "app", app.Iname, "error", err)
+		return
+	}
+	slog.Info("Split app image for a smaller chunk size", "device", device.ID, "app", app.Iname, "chunks", len(chunks), "max", maxChunkSize)
 }
 
 // renderExternalApp delegates rendering of third-party external apps to their registered provider adapter.

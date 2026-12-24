@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -1545,4 +1546,132 @@ func TestProcessInstallationPush_ChunksBehindQueuedImage(t *testing.T) {
 		assert.Equal(t, app.Iname, servedApp.Iname, "poll %d must serve the pushed installation", i)
 		assert.Equal(t, chunk.WebPBytes, served, "poll %d must serve chunk %d", i, i)
 	}
+}
+
+func TestDeviceMaxChunkSize_DeviceReported(t *testing.T) {
+	s := newTestServerAPI(t)
+	s.Config.MaxChunkSizeESP = 0
+
+	device := &data.Device{ID: "other1", Type: data.DeviceOther}
+	assert.Equal(t, 450000, s.GetMaxChunkSizeForDevice(device), "no report: type limit")
+
+	device.Info.MaxChunkSize = new(40000)
+	assert.Equal(t, 40000, s.GetMaxChunkSizeForDevice(device), "smaller report wins")
+
+	device.Info.MaxChunkSize = new(1000000)
+	assert.Equal(t, 450000, s.GetMaxChunkSizeForDevice(device), "a report cannot raise the limit")
+
+	device.Info.MaxChunkSize = new(0)
+	assert.Equal(t, 450000, s.GetMaxChunkSizeForDevice(device), "zero is ignored")
+	device.Info.MaxChunkSize = new(-5)
+	assert.Equal(t, 450000, s.GetMaxChunkSizeForDevice(device), "negative is ignored")
+
+	// The server-wide setting still caps a larger report.
+	s.Config.MaxChunkSizeESP = 30000
+	device.Info.MaxChunkSize = new(40000)
+	assert.Equal(t, 30000, s.GetMaxChunkSizeForDevice(device))
+	s.Config.MaxChunkSizeESP = 0
+
+	// Applies to every type, including Pixoticker's fixed limit.
+	pixo := &data.Device{ID: "pixo2", Type: data.DevicePixoticker, Info: data.DeviceInfo{MaxChunkSize: new(20000)}}
+	assert.Equal(t, 20000, s.GetMaxChunkSizeForDevice(pixo))
+}
+
+// TestRechunkOversized verifies that an image stored for a larger limit is split again on the
+// app's next turn, for every kind of app, and that images that fit are left alone.
+func TestRechunkOversized(t *testing.T) {
+	rawWebP := encodeOversizedAnimation(t)
+	pushedPath, staticPath, starPath := "pushed:anim", "users/testuser/apps/anim/anim.webp", "system-apps/apps/anim/anim.star"
+
+	for _, tc := range []struct {
+		name string
+		app  data.App
+	}{
+		{"pushed", data.App{Pushed: true, Path: &pushedPath}},
+		{"static webp", data.App{Path: &staticPath}},
+		{"starlark within its interval", data.App{Path: &starPath, UInterval: 60, LastRender: time.Now()}},
+	} {
+		// The limit the image was stored for: one that it fits, and one that already split it.
+		for _, storedLimit := range []int{len(rawWebP) + 1, len(rawWebP) / 2} {
+			t.Run(fmt.Sprintf("%s stored for %d", tc.name, storedLimit), func(t *testing.T) {
+				s := newTestServerAPI(t)
+				s.Config.MaxChunkSizeESP = storedLimit
+				app := tc.app
+				app.DeviceID, app.Iname, app.Name, app.Enabled = "rechunk", "100", "anim", true
+				device := &data.Device{ID: "rechunk", Username: "testuser", Type: data.DeviceOther, DefaultInterval: 15, Apps: []*data.App{&app}}
+				_, err := s.saveInstallationRender(device, &app, rawWebP)
+				require.NoError(t, err)
+
+				before := s.getAppChunks(device.ID, &app)
+				require.True(t, s.possiblyRender(t.Context(), &app, device, nil))
+				assert.Equal(t, before, s.getAppChunks(device.ID, &app), "images that fit must be kept")
+
+				limit := len(rawWebP) / 4
+				device.Info.MaxChunkSize = &limit
+				require.True(t, s.possiblyRender(t.Context(), &app, device, nil))
+				chunks := s.getAppChunks(device.ID, &app)
+				require.Greater(t, len(chunks), len(before))
+				for _, chunk := range chunks {
+					assert.LessOrEqual(t, len(chunk.WebPBytes), limit)
+				}
+				full, err := s.readDeviceImage(device.ID, appFullWebpName(&app))
+				require.NoError(t, err)
+				wantFrames, _, err := chunker.DecodeWebPAnimation(rawWebP)
+				require.NoError(t, err)
+				gotFrames, _, err := chunker.DecodeWebPAnimation(full)
+				require.NoError(t, err)
+				assert.True(t, reflect.DeepEqual(wantFrames, gotFrames), "every original frame must be kept for the next change")
+			})
+		}
+	}
+}
+
+func reportChunkSize(t *testing.T, s *Server, conn *websocket.Conn, deviceID string, size int) {
+	t.Helper()
+	require.NoError(t, conn.WriteJSON(WSMessage{ClientInfo: &ClientInfo{ProtocolVersion: new(1), MaxChunkSize: &size}}))
+	require.Eventually(t, func() bool {
+		device, err := gorm.G[data.Device](s.DB).Where("id = ?", deviceID).First(t.Context())
+		return err == nil && device.Info.MaxChunkSize != nil && *device.Info.MaxChunkSize == size
+	}, 2*time.Second, 10*time.Millisecond)
+	time.Sleep(200 * time.Millisecond) // the write loop reloads the device
+}
+
+// TestReportedChunkSize_EndsActiveSequence verifies that a limit reported while a sequence plays
+// applies to the rest of that sequence.
+func TestReportedChunkSize_EndsActiveSequence(t *testing.T) {
+	s := newTestServerAPI(t)
+	rawWebP := encodeOversizedAnimation(t)
+	s.Config.MaxChunkSizeESP = len(rawWebP) / 2
+	appPath := "pushed:anim"
+	app := &data.App{DeviceID: "shrink_dev", Iname: "100", Name: "anim", Enabled: true, Pushed: true, Path: &appPath, DisplayTime: 10}
+	device := data.Device{
+		ID: "shrink_dev", Username: "shrink_user", APIKey: "shrinkkey", Type: data.DeviceOther, Brightness: 50,
+		DefaultInterval: 10, Info: data.DeviceInfo{ProtocolVersion: new(1)}, Apps: []*data.App{app},
+	}
+	_, err := s.saveInstallationRender(&device, app, rawWebP)
+	require.NoError(t, err)
+	require.Greater(t, len(s.getAppChunks(device.ID, app)), 1)
+	conn := connectPreviewDevice(t, s, device)
+
+	limit := len(rawWebP) / 4
+	reportChunkSize(t, s, conn, device.ID, limit)
+	require.NoError(t, conn.WriteJSON(WSMessage{Displaying: new(1)}))
+	assert.LessOrEqual(t, len(readNextBinary(t, conn, 5*time.Second)), limit)
+}
+
+// TestReportedChunkSize_RecoversFromTinyLimit verifies that a limit too small for any image
+// doesn't keep the write loop from seeing a corrected one.
+func TestReportedChunkSize_RecoversFromTinyLimit(t *testing.T) {
+	s := newTestServerAPI(t)
+	device := data.Device{
+		ID: "tiny_dev", Username: "tiny_user", APIKey: "tinykey", Type: data.DeviceOther, Brightness: 50,
+		DefaultInterval: 1, Info: data.DeviceInfo{ProtocolVersion: new(1)},
+	}
+	conn := connectPreviewDevice(t, s, device)
+
+	reportChunkSize(t, s, conn, device.ID, 10)
+	require.NoError(t, conn.WriteJSON(WSMessage{Displaying: new(1)}))
+	time.Sleep(200 * time.Millisecond) // the write loop rejects the default image
+	reportChunkSize(t, s, conn, device.ID, 40000)
+	assert.NotEmpty(t, readNextBinary(t, conn, 3*time.Second))
 }

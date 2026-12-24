@@ -126,6 +126,7 @@ func TestWebsockets_Client(t *testing.T) {
 		ColorOrder:      new("GBR"), // stored normalized, see normalizeColorOrder
 		TouchBeep:       new(true),
 		Clock8MHz:       new(true),
+		MaxChunkSize:    new(40000),
 	}
 	msg := WSMessage{
 		ClientInfo: &clientInfo,
@@ -139,7 +140,9 @@ func TestWebsockets_Client(t *testing.T) {
 		return updatedDevice.Info.FirmwareVersion == "1.0.0" && updatedDevice.Info.MACAddress == "00:11:22:33:44:55" &&
 			updatedDevice.Info.ColorOrder != nil && *updatedDevice.Info.ColorOrder == "gbr" &&
 			updatedDevice.Info.Clock8MHz != nil && *updatedDevice.Info.Clock8MHz &&
-			updatedDevice.Info.TouchBeep != nil && *updatedDevice.Info.TouchBeep
+			updatedDevice.Info.TouchBeep != nil && *updatedDevice.Info.TouchBeep &&
+			updatedDevice.Info.MaxChunkSize != nil && *updatedDevice.Info.MaxChunkSize == 40000 &&
+			s.GetMaxChunkSizeForDevice(&updatedDevice) == 40000
 	}, 2*time.Second, 100*time.Millisecond, "Device info was not updated in the database in time")
 
 	// Send ACK to simulate display start

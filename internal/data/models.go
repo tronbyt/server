@@ -532,6 +532,9 @@ type DeviceInfo struct {
 	Hostname           *string      `json:"hostname"`
 	SNTPServer         *string      `json:"sntp_server"`
 	SyslogAddr         *string      `json:"syslog_addr"`
+	// MaxChunkSize is the largest WebP chunk, in bytes, the device reported it
+	// can take. It can only lower the limit for the device type.
+	MaxChunkSize *int `json:"max_chunk_size"`
 }
 
 func (i DeviceInfo) Value() (driver.Value, error) {
