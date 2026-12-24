@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -1622,6 +1623,11 @@ func TestRechunkOversized(t *testing.T) {
 				full, err := s.readDeviceImage(device.ID, appFullWebpName(&app))
 				require.NoError(t, err)
 				assert.True(t, bytes.Equal(original, full), "the stored original must not change")
+				wantFrames, _, err := chunker.DecodeWebPAnimation(rawWebP)
+				require.NoError(t, err)
+				gotFrames, _, err := chunker.DecodeWebPAnimation(full)
+				require.NoError(t, err)
+				assert.True(t, reflect.DeepEqual(wantFrames, gotFrames), "every frame must be kept")
 			})
 		}
 	}
