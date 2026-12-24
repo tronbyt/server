@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -1603,6 +1604,11 @@ func TestRechunkOversized(t *testing.T) {
 				require.NoError(t, err)
 
 				before := s.getAppChunks(device.ID, &app)
+				original := rawWebP
+				if len(before) > 1 {
+					original, err = s.readDeviceImage(device.ID, appFullWebpName(&app))
+					require.NoError(t, err)
+				}
 				require.True(t, s.possiblyRender(t.Context(), &app, device, nil))
 				assert.Equal(t, before, s.getAppChunks(device.ID, &app), "images that fit must be kept")
 
@@ -1616,11 +1622,12 @@ func TestRechunkOversized(t *testing.T) {
 				}
 				full, err := s.readDeviceImage(device.ID, appFullWebpName(&app))
 				require.NoError(t, err)
+				assert.True(t, bytes.Equal(original, full), "the stored original must not change")
 				wantFrames, _, err := chunker.DecodeWebPAnimation(rawWebP)
 				require.NoError(t, err)
 				gotFrames, _, err := chunker.DecodeWebPAnimation(full)
 				require.NoError(t, err)
-				assert.True(t, reflect.DeepEqual(wantFrames, gotFrames), "every original frame must be kept for the next change")
+				assert.True(t, reflect.DeepEqual(wantFrames, gotFrames), "every frame must be kept")
 			})
 		}
 	}
