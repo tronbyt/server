@@ -75,7 +75,7 @@ jobs:
             goarch: arm64
             artifact_name: tronbyt-server-linux-arm64
             # - os: macos-26
-          - os: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'self-hosted' || 'macos-26' }}
+          - os: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.MACOS_RUNNER || 'macos-26' }}
             goos: darwin
             goarch: arm64
             artifact_name: tronbyt-server-darwin-arm64
