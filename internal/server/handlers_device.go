@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"mime"
 	"net/http"
 	"os"
 	"reflect"
@@ -811,7 +812,7 @@ func (s *Server) handleExportDeviceConfig(w http.ResponseWriter, r *http.Request
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%s_config.json", device.Name))
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": device.Name + "_config.json"}))
 
 	encoder := json.NewEncoder(w)
 	encoder.SetIndent("", "  ")

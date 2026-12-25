@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -555,7 +555,7 @@ func (s *Server) handleExportUserConfig(w http.ResponseWriter, r *http.Request) 
 	user.APIKey = ""
 
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%s_config.json", user.Username))
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": user.Username + "_config.json"}))
 
 	encoder := json.NewEncoder(w)
 	encoder.SetIndent("", "  ")

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -108,6 +109,32 @@ func TestImportDeviceConfigRejectsInvalidInstallationID(t *testing.T) {
 			var saved data.Device
 			require.NoError(t, s.DB.First(&saved, "id = ?", device.ID).Error)
 			assert.Equal(t, "before", saved.Name, "nothing is imported")
+		})
+	}
+}
+
+func TestExportConfigFileNames(t *testing.T) {
+	for _, name := range []string{"clock", "Living Room", `Kid's "big" clock`, "Küche", "居間"} {
+		t.Run(name, func(t *testing.T) {
+			s := newTestServer(t)
+			user := data.User{Username: name, Devices: []data.Device{{ID: "exportdev", Username: name, APIKey: "exportkey", Name: name}}}
+			require.NoError(t, s.DB.Create(&user).Error)
+
+			for path, handler := range map[string]http.HandlerFunc{
+				"/devices/exportdev/export_config": s.handleExportDeviceConfig,
+				"/export_user_config":              s.handleExportUserConfig,
+			} {
+				req := httptest.NewRequest(http.MethodGet, path, nil)
+				req.SetPathValue("id", "exportdev")
+				rr := httptest.NewRecorder()
+				handler(rr, req.WithContext(context.WithValue(req.Context(), userContextKey, &user)))
+				require.Equal(t, http.StatusOK, rr.Code)
+
+				disposition, params, err := mime.ParseMediaType(rr.Header().Get("Content-Disposition"))
+				require.NoError(t, err)
+				assert.Equal(t, "attachment", disposition)
+				assert.Equal(t, name+"_config.json", params["filename"])
+			}
 		})
 	}
 }
