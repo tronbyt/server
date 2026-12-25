@@ -49,8 +49,8 @@ github.com/ProtonMail/go-crypto v1.5.2/go.mod h1:/RaSu30DaKO4RY+XdV/ACcCcZkGr7Ah
 github.com/PuerkitoBio/goquery v1.5.1/go.mod h1:GsLWisAFVj4WgDibEWF4pvYnkVQBpKBKeU+7zCJoLcc=
 github.com/PuerkitoBio/goquery v1.12.0 h1:pAcL4g3WRXekcB9AU/y1mbKez2dbY2AajVhtkO8RIBo=
 github.com/PuerkitoBio/goquery v1.12.0/go.mod h1:802ej+gV2y7bbIhOIoPY5sT183ZW0YFofScC4q/hIpQ=
-github.com/air-verse/air v1.67.7 h1:vanyIhd6LxrN57yMcWrO+zvO7qhPY7Xq9C8QGDoPBbc=
-github.com/air-verse/air v1.67.7/go.mod h1:IDRF1lEairsEVRsn+dRxGFD0wFsdChni+xBqEpRE2mU=
+github.com/air-verse/air v1.68.0 h1:YcVYRZbPeKD2FYFyycA9OtcA5xyP+WRy9DAJHVwpPdQ=
+github.com/air-verse/air v1.68.0/go.mod h1:IDRF1lEairsEVRsn+dRxGFD0wFsdChni+xBqEpRE2mU=
 github.com/alecthomas/kingpin/v2 v2.3.1/go.mod h1:oYL5vtsvEHZGHxU7DMp32Dvx+qL+ptGn6lWaot2vCNE=
 github.com/alecthomas/kingpin/v2 v2.3.2/go.mod h1:0gyi0zQnjuFk8xrkNKamJoyUo382HRL7ATRpFZCw6tE=
 github.com/alecthomas/template v0.0.0-20160405071501-a0175ee3bccc/go.mod h1:LOuyumcjzFXgccqObfd/Ljyb9UuFJ6TxHnclSeseNhc=
