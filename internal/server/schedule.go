@@ -74,8 +74,12 @@ func isRecurrenceActiveAtTime(app *data.App, currentTime time.Time) bool {
 		startDate = time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 	}
 
+	// The device's calendar date, as UTC midnight like the dates it is compared
+	// with. Truncate would give the UTC date instead.
+	year, month, day := currentTime.Date()
+	currentDate := time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+
 	// Check End Date
-	currentDate := currentTime.Truncate(24 * time.Hour) // normalize to date
 	if app.RecurrenceEndDate != nil && *app.RecurrenceEndDate != "" {
 		if endDate, err := time.Parse("2006-01-02", *app.RecurrenceEndDate); err == nil {
 			if currentDate.After(endDate) {
