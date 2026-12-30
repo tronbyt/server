@@ -94,13 +94,13 @@ jobs:
         if: matrix.goos == 'windows'
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           path-type: inherit
           update: true
           install: >-
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-libwebp
-            mingw-w64-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-libwebp
+            mingw-w64-ucrt-x86_64-pkgconf
 
       - name: Set CGO Flags (windows)
         if: matrix.goos == 'windows'
@@ -114,11 +114,11 @@ jobs:
           MSYS_ROOT=$(echo "$MSYS_ROOT" | sed 's/\\/\//g')
 
           # Write to GITHUB_ENV so following steps (like 'go build') can see them
-          echo "CGO_CFLAGS=-I${MSYS_ROOT}/mingw64/include" >> "$GITHUB_ENV"
-          echo "CGO_LDFLAGS=-L${MSYS_ROOT}/mingw64/lib" >> "$GITHUB_ENV"
+          echo "CGO_CFLAGS=-I${MSYS_ROOT}/ucrt64/include" >> "$GITHUB_ENV"
+          echo "CGO_LDFLAGS=-L${MSYS_ROOT}/ucrt64/lib" >> "$GITHUB_ENV"
 
-          # Optional: Add the mingw64 bin folder to PATH so dlls are found during tests
-          echo "${MSYS_ROOT}/mingw64/bin" >> "$GITHUB_PATH"
+          # Optional: Add the ucrt64 bin folder to PATH so dlls are found during tests
+          echo "${MSYS_ROOT}/ucrt64/bin" >> "$GITHUB_PATH"
 
       # Linux/Mac specific setup
       - name: Install system dependencies
