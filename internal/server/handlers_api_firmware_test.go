@@ -519,7 +519,7 @@ func TestAPIFirmwareDefaultExcludesPrereleaseAndBuildMetadata(t *testing.T) {
 			"img_url": "http://192.168.1.10:8000/testdevice/next",
 		}).Error)
 
-		// GET /v0/devices/{id} should advertise latest stable v1.7.5.
+		// GET /v0/devices/{id} should advertise latest stable v1.7.5 AND newer beta v1.8.0-beta.1.
 		req := newAPIRequest(http.MethodGet, "/v0/devices/testdevice", "test_api_key", nil)
 		rr := httptest.NewRecorder()
 		s.Router.ServeHTTP(rr, req)
@@ -529,6 +529,9 @@ func TestAPIFirmwareDefaultExcludesPrereleaseAndBuildMetadata(t *testing.T) {
 		require.NotNil(t, dev.Firmware)
 		assert.Equal(t, "v1.7.5", dev.Firmware.LatestVersion)
 		assert.True(t, dev.Firmware.UpdateAvailable)
+		assert.Equal(t, "v1.8.0-beta.1", dev.Firmware.LatestBetaVersion)
+		assert.True(t, dev.Firmware.BetaUpdateAvailable)
+		assert.Equal(t, "https://github.com/tronbyt/firmware-esp32/releases/tag/v1.8.0-beta.1", dev.Firmware.BetaReleaseURL)
 
 		// Default release notes should return v1.7.5, not the beta.
 		req = newAPIRequest(http.MethodGet, "/v0/devices/testdevice/firmware/release_notes", "test_api_key", nil)
@@ -549,7 +552,7 @@ func TestAPIFirmwareDefaultExcludesPrereleaseAndBuildMetadata(t *testing.T) {
 		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &otaResp))
 		assert.Equal(t, "v1.7.5", otaResp["version"])
 
-		// Clear pending + cooldown and mark installed as 1.7.5: updateAvailable must be false even with beta cached.
+		// Clear pending + cooldown and mark installed as 1.7.5: stable updateAvailable is false, betaUpdateAvailable is true.
 		require.NoError(t, s.DB.Model(&data.Device{}).Where("id = ?", "testdevice").Updates(map[string]any{
 			"info":               data.DeviceInfo{FirmwareVersion: "1.7.5", FirmwareType: "ESP32"},
 			"pending_update_url": "",
@@ -566,6 +569,8 @@ func TestAPIFirmwareDefaultExcludesPrereleaseAndBuildMetadata(t *testing.T) {
 		require.NotNil(t, dev.Firmware)
 		assert.Equal(t, "v1.7.5", dev.Firmware.LatestVersion)
 		assert.False(t, dev.Firmware.UpdateAvailable)
+		assert.Equal(t, "v1.8.0-beta.1", dev.Firmware.LatestBetaVersion)
+		assert.True(t, dev.Firmware.BetaUpdateAvailable)
 
 		// Explicit prerelease request should still succeed.
 		req = newAPIRequest(http.MethodPost, "/v0/devices/testdevice/ota", "test_api_key", []byte(`{"version":"v1.8.0-beta.1"}`))
@@ -574,6 +579,26 @@ func TestAPIFirmwareDefaultExcludesPrereleaseAndBuildMetadata(t *testing.T) {
 		require.Equal(t, http.StatusAccepted, rr.Code, rr.Body.String())
 		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &otaResp))
 		assert.Equal(t, "v1.8.0-beta.1", otaResp["version"])
+
+		// Once stable v1.8.0 is cached, older v1.8.0-beta.1 is superseded and no longer advertised as beta.
+		seedFirmwareRelease(t, s.DataDir, "v1.8.0", "tidbyt-gen1.bin", nil, "")
+		require.NoError(t, s.DB.Model(&data.Device{}).Where("id = ?", "testdevice").Updates(map[string]any{
+			"info":               data.DeviceInfo{FirmwareVersion: "1.8.0-beta.1", FirmwareType: "ESP32"},
+			"pending_update_url": "",
+		}).Error)
+
+		req = newAPIRequest(http.MethodGet, "/v0/devices/testdevice", "test_api_key", nil)
+		rr = httptest.NewRecorder()
+		s.Router.ServeHTTP(rr, req)
+		require.Equal(t, http.StatusOK, rr.Code)
+		var devAfterStable DevicePayload
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &devAfterStable))
+		require.NotNil(t, devAfterStable.Firmware)
+		assert.Equal(t, "v1.8.0", devAfterStable.Firmware.LatestVersion)
+		assert.True(t, devAfterStable.Firmware.UpdateAvailable)
+		assert.Empty(t, devAfterStable.Firmware.LatestBetaVersion)
+		assert.False(t, devAfterStable.Firmware.BetaUpdateAvailable)
+		assert.Empty(t, devAfterStable.Firmware.BetaReleaseURL)
 	})
 
 	t.Run("build metadata tag does not displace eligible stable version for API defaults", func(t *testing.T) {

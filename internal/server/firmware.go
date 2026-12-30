@@ -1378,6 +1378,22 @@ func (s *Server) latestStableAPIFirmwareVersionForDevice(device *data.Device) st
 	return ""
 }
 
+// latestBetaAPIFirmwareVersionForDevice returns the newest API-eligible semver
+// prerelease firmware version cached for device that is strictly newer than
+// latestStable (or "" if none exists).
+func (s *Server) latestBetaAPIFirmwareVersionForDevice(device *data.Device, latestStable string) string {
+	for _, v := range s.GetAvailableFirmwareVersionsForDevice(device) {
+		if !validAPIFirmwareVersion(v) || semver.Prerelease(v) == "" {
+			continue
+		}
+		if latestStable != "" && semver.Compare(v, latestStable) <= 0 {
+			return ""
+		}
+		return v
+	}
+	return ""
+}
+
 // safeHTTPSURL returns raw unchanged if it is a valid https:// URL with a host and no
 // embedded user credentials, or "" otherwise.
 func safeHTTPSURL(raw string) string {

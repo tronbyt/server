@@ -81,12 +81,15 @@ type DevicePayload struct {
 
 // FirmwareStatus represents server-computed firmware update metadata for a device.
 type FirmwareStatus struct {
-	OTASupported     bool   `json:"otaSupported"`
-	InstalledVersion string `json:"installedVersion,omitempty"`
-	LatestVersion    string `json:"latestVersion,omitempty"`
-	UpdateAvailable  bool   `json:"updateAvailable"`
-	PendingUpdate    bool   `json:"pendingUpdate"`
-	ReleaseURL       string `json:"releaseUrl,omitempty"`
+	OTASupported        bool   `json:"otaSupported"`
+	InstalledVersion    string `json:"installedVersion,omitempty"`
+	LatestVersion       string `json:"latestVersion,omitempty"`
+	UpdateAvailable     bool   `json:"updateAvailable"`
+	LatestBetaVersion   string `json:"latestBetaVersion,omitempty"`
+	BetaUpdateAvailable bool   `json:"betaUpdateAvailable"`
+	BetaReleaseURL      string `json:"betaReleaseUrl,omitempty"`
+	PendingUpdate       bool   `json:"pendingUpdate"`
+	ReleaseURL          string `json:"releaseUrl,omitempty"`
 }
 
 // FirmwareReleaseNotesPayload represents cached firmware release notes returned by the API.
@@ -267,13 +270,18 @@ func (s *Server) toDevicePayload(d *data.Device) DevicePayload {
 		installed := installedFirmwareVersion(d)
 		latest := s.latestStableAPIFirmwareVersionForDevice(d)
 		updateAvailable := installed != "" && latest != "" && semver.Compare(latest, installed) > 0
+		latestBeta := s.latestBetaAPIFirmwareVersionForDevice(d, latest)
+		betaUpdateAvailable := installed != "" && latestBeta != "" && semver.Compare(latestBeta, installed) > 0
 		firmwareStatus = &FirmwareStatus{
-			OTASupported:     d.OTACapable(),
-			InstalledVersion: installed,
-			LatestVersion:    latest,
-			UpdateAvailable:  updateAvailable,
-			PendingUpdate:    d.PendingUpdateURL != "",
-			ReleaseURL:       s.firmwareReleaseURLForDevice(d, latest),
+			OTASupported:        d.OTACapable(),
+			InstalledVersion:    installed,
+			LatestVersion:       latest,
+			UpdateAvailable:     updateAvailable,
+			LatestBetaVersion:   latestBeta,
+			BetaUpdateAvailable: betaUpdateAvailable,
+			BetaReleaseURL:      s.firmwareReleaseURLForDevice(d, latestBeta),
+			PendingUpdate:       d.PendingUpdateURL != "",
+			ReleaseURL:          s.firmwareReleaseURLForDevice(d, latest),
 		}
 	}
 

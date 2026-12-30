@@ -77,6 +77,9 @@ Returns all devices accessible to the authenticated API key.
         "installedVersion": "v1.7.4",
         "latestVersion": "v1.7.5",
         "updateAvailable": true,
+        "latestBetaVersion": "v1.8.0-beta.1",
+        "betaUpdateAvailable": true,
+        "betaReleaseUrl": "https://github.com/tronbyt/firmware-esp32/releases/tag/v1.8.0-beta.1",
         "pendingUpdate": false,
         "releaseUrl": "https://github.com/tronbyt/firmware-esp32/releases/tag/v1.7.5"
       },
