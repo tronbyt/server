@@ -356,3 +356,59 @@ func TestWebsockets_OTAImmediateDeliveryClearsPending(t *testing.T) {
 		assert.Empty(c, updated.PendingUpdateURL, "pending URL must be cleared after live delivery so a reboot does not update twice")
 	}, 2*time.Second, 50*time.Millisecond)
 }
+
+// Even if the broadcaster drops the live DeviceCommandMessage (e.g. subscriber
+// buffer full), the active WebSocket loop must reconcile PendingUpdateURL from
+// the database on its next reload and deliver it without requiring a reconnect.
+func TestWebsockets_PendingOTADeliveredAfterDroppedNotification(t *testing.T) {
+	s := newTestServerAPI(t)
+
+	ts := httptest.NewServer(s)
+	defer ts.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/testdevice/ws"
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+
+	// Wait until the write loop is active and streaming (past initial connect).
+	for {
+		msgType, _, err := conn.ReadMessage()
+		require.NoError(t, err)
+		if msgType == websocket.BinaryMessage {
+			break
+		}
+	}
+
+	// Stage pending_update_url directly in DB without delivering a DeviceCommandMessage,
+	// simulating Broadcaster.Notify dropping the command due to a full subscriber buffer,
+	// then send a generic notification as if an earlier buffered message drained.
+	expectedURL := "http://192.168.1.10:8000/static/firmware/releases/v1.7.5/tidbyt-gen1.bin"
+	require.NoError(t, s.DB.Model(&data.Device{}).Where("id = ?", "testdevice").Update("pending_update_url", expectedURL).Error)
+	s.Broadcaster.Notify("testdevice", nil)
+
+	var otaURL string
+	for otaURL == "" {
+		msgType, payload, err := conn.ReadMessage()
+		require.NoError(t, err)
+		if msgType == websocket.TextMessage {
+			var cmd struct {
+				OTAURL string `json:"ota_url"`
+			}
+			if err := json.Unmarshal(payload, &cmd); err == nil && cmd.OTAURL != "" {
+				otaURL = cmd.OTAURL
+			}
+		}
+	}
+	assert.Equal(t, expectedURL, otaURL)
+
+	assert.EventuallyWithT(t, func(c *assert.CollectT) {
+		var updated data.Device
+		if !assert.NoError(c, s.DB.First(&updated, "id = ?", "testdevice").Error) {
+			return
+		}
+		assert.Empty(c, updated.PendingUpdateURL)
+	}, 2*time.Second, 50*time.Millisecond)
+}

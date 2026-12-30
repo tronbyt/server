@@ -264,12 +264,14 @@ func (s *Server) toDevicePayload(d *data.Device) DevicePayload {
 
 	var firmwareStatus *FirmwareStatus
 	if d.Type.SupportsFirmware() || d.Type.IsRaspberryPi() {
-		latest := s.GetLatestFirmwareVersionForDevice(d)
+		installed := installedFirmwareVersion(d)
+		latest := s.latestStableAPIFirmwareVersionForDevice(d)
+		updateAvailable := installed != "" && latest != "" && semver.Compare(latest, installed) > 0
 		firmwareStatus = &FirmwareStatus{
 			OTASupported:     d.OTACapable(),
-			InstalledVersion: installedFirmwareVersion(d),
+			InstalledVersion: installed,
 			LatestVersion:    latest,
-			UpdateAvailable:  s.FirmwareUpdateForDevice(d) != "",
+			UpdateAvailable:  updateAvailable,
 			PendingUpdate:    d.PendingUpdateURL != "",
 			ReleaseURL:       s.firmwareReleaseURLForDevice(d, latest),
 		}
@@ -1739,7 +1741,7 @@ func (s *Server) handleFirmwareReleaseNotesAPI(w http.ResponseWriter, r *http.Re
 
 	version := r.URL.Query().Get("version")
 	if version == "" {
-		version = s.GetLatestFirmwareVersionForDevice(device)
+		version = s.latestStableAPIFirmwareVersionForDevice(device)
 		if version == "" {
 			http.Error(w, "No firmware release available for this device", http.StatusNotFound)
 			return
@@ -1826,7 +1828,7 @@ func (s *Server) handleTriggerOTAAPI(w http.ResponseWriter, r *http.Request) {
 
 	version := strings.TrimSpace(req.Version)
 	if version == "" {
-		version = s.GetLatestFirmwareVersionForDevice(device)
+		version = s.latestStableAPIFirmwareVersionForDevice(device)
 		if version == "" {
 			http.Error(w, "No firmware available for this device", http.StatusNotFound)
 			return

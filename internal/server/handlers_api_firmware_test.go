@@ -498,6 +498,127 @@ func TestAPITriggerOTASecurity(t *testing.T) {
 	})
 }
 
+func TestAPIFirmwareDefaultExcludesPrereleaseAndBuildMetadata(t *testing.T) {
+	t.Run("prerelease does not become API default but can be explicitly requested", func(t *testing.T) {
+		s := newTestServerAPI(t)
+		seedFirmwareRelease(t, s.DataDir, "v1.7.5", "tidbyt-gen1.bin", &FirmwareReleaseInfo{
+			TagName: "v1.7.5",
+			Name:    "Stable 1.7.5",
+			Body:    "Stable notes",
+			HTMLURL: "https://github.com/tronbyt/firmware-esp32/releases/tag/v1.7.5",
+		}, "firmware-esp32")
+		seedFirmwareRelease(t, s.DataDir, "v1.8.0-beta.1", "tidbyt-gen1.bin", &FirmwareReleaseInfo{
+			TagName: "v1.8.0-beta.1",
+			Name:    "Beta 1.8.0",
+			Body:    "Beta notes",
+			HTMLURL: "https://github.com/tronbyt/firmware-esp32/releases/tag/v1.8.0-beta.1",
+		}, "firmware-esp32")
+
+		require.NoError(t, s.DB.Model(&data.Device{}).Where("id = ?", "testdevice").Updates(map[string]any{
+			"info":    data.DeviceInfo{FirmwareVersion: "1.7.4", FirmwareType: "ESP32"},
+			"img_url": "http://192.168.1.10:8000/testdevice/next",
+		}).Error)
+
+		// GET /v0/devices/{id} should advertise latest stable v1.7.5.
+		req := newAPIRequest(http.MethodGet, "/v0/devices/testdevice", "test_api_key", nil)
+		rr := httptest.NewRecorder()
+		s.Router.ServeHTTP(rr, req)
+		require.Equal(t, http.StatusOK, rr.Code)
+		var dev DevicePayload
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &dev))
+		require.NotNil(t, dev.Firmware)
+		assert.Equal(t, "v1.7.5", dev.Firmware.LatestVersion)
+		assert.True(t, dev.Firmware.UpdateAvailable)
+
+		// Default release notes should return v1.7.5, not the beta.
+		req = newAPIRequest(http.MethodGet, "/v0/devices/testdevice/firmware/release_notes", "test_api_key", nil)
+		rr = httptest.NewRecorder()
+		s.Router.ServeHTTP(rr, req)
+		require.Equal(t, http.StatusOK, rr.Code)
+		var notes FirmwareReleaseNotesPayload
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &notes))
+		assert.Equal(t, "v1.7.5", notes.Version)
+
+		// Default OTA (empty body) should queue v1.7.5, not the beta.
+		req = httptest.NewRequest(http.MethodPost, "/v0/devices/testdevice/ota", nil)
+		req.Header.Set("Authorization", "Bearer test_api_key")
+		rr = httptest.NewRecorder()
+		s.Router.ServeHTTP(rr, req)
+		require.Equal(t, http.StatusAccepted, rr.Code, rr.Body.String())
+		var otaResp map[string]string
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &otaResp))
+		assert.Equal(t, "v1.7.5", otaResp["version"])
+
+		// Clear pending + cooldown and mark installed as 1.7.5: updateAvailable must be false even with beta cached.
+		require.NoError(t, s.DB.Model(&data.Device{}).Where("id = ?", "testdevice").Updates(map[string]any{
+			"info":               data.DeviceInfo{FirmwareVersion: "1.7.5", FirmwareType: "ESP32"},
+			"pending_update_url": "",
+		}).Error)
+		s.otaAPICooldownMu.Lock()
+		delete(s.otaAPILastTriggered, "testdevice")
+		s.otaAPICooldownMu.Unlock()
+
+		req = newAPIRequest(http.MethodGet, "/v0/devices/testdevice", "test_api_key", nil)
+		rr = httptest.NewRecorder()
+		s.Router.ServeHTTP(rr, req)
+		require.Equal(t, http.StatusOK, rr.Code)
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &dev))
+		require.NotNil(t, dev.Firmware)
+		assert.Equal(t, "v1.7.5", dev.Firmware.LatestVersion)
+		assert.False(t, dev.Firmware.UpdateAvailable)
+
+		// Explicit prerelease request should still succeed.
+		req = newAPIRequest(http.MethodPost, "/v0/devices/testdevice/ota", "test_api_key", []byte(`{"version":"v1.8.0-beta.1"}`))
+		rr = httptest.NewRecorder()
+		s.Router.ServeHTTP(rr, req)
+		require.Equal(t, http.StatusAccepted, rr.Code, rr.Body.String())
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &otaResp))
+		assert.Equal(t, "v1.8.0-beta.1", otaResp["version"])
+	})
+
+	t.Run("build metadata tag does not displace eligible stable version for API defaults", func(t *testing.T) {
+		s := newTestServerAPI(t)
+		seedFirmwareRelease(t, s.DataDir, "v1.7.5", "tidbyt-gen1.bin", &FirmwareReleaseInfo{
+			TagName: "v1.7.5",
+			Name:    "Stable 1.7.5",
+			Body:    "Stable notes",
+			HTMLURL: "https://github.com/tronbyt/firmware-esp32/releases/tag/v1.7.5",
+		}, "firmware-esp32")
+		seedFirmwareRelease(t, s.DataDir, "v1.8.0+build", "tidbyt-gen1.bin", nil, "")
+
+		require.NoError(t, s.DB.Model(&data.Device{}).Where("id = ?", "testdevice").Updates(map[string]any{
+			"info":    data.DeviceInfo{FirmwareVersion: "1.7.4", FirmwareType: "ESP32"},
+			"img_url": "http://192.168.1.10:8000/testdevice/next",
+		}).Error)
+
+		req := newAPIRequest(http.MethodGet, "/v0/devices/testdevice", "test_api_key", nil)
+		rr := httptest.NewRecorder()
+		s.Router.ServeHTTP(rr, req)
+		require.Equal(t, http.StatusOK, rr.Code)
+		var dev DevicePayload
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &dev))
+		require.NotNil(t, dev.Firmware)
+		assert.Equal(t, "v1.7.5", dev.Firmware.LatestVersion)
+
+		req = newAPIRequest(http.MethodGet, "/v0/devices/testdevice/firmware/release_notes", "test_api_key", nil)
+		rr = httptest.NewRecorder()
+		s.Router.ServeHTTP(rr, req)
+		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+		var notes FirmwareReleaseNotesPayload
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &notes))
+		assert.Equal(t, "v1.7.5", notes.Version)
+
+		req = httptest.NewRequest(http.MethodPost, "/v0/devices/testdevice/ota", nil)
+		req.Header.Set("Authorization", "Bearer test_api_key")
+		rr = httptest.NewRecorder()
+		s.Router.ServeHTTP(rr, req)
+		require.Equal(t, http.StatusAccepted, rr.Code, rr.Body.String())
+		var otaResp map[string]string
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &otaResp))
+		assert.Equal(t, "v1.7.5", otaResp["version"])
+	})
+}
+
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {

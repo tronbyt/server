@@ -1365,6 +1365,19 @@ func validAPIFirmwareVersion(version string) bool {
 	return semver.IsValid(version) && firmwareVersionTagPattern.MatchString(version)
 }
 
+// latestStableAPIFirmwareVersionForDevice returns the newest stable, API-eligible
+// semver firmware version cached for device. Prereleases and API-ineligible tags
+// (such as semver build metadata or draft tags) are skipped so they never displace
+// an eligible stable release as the API default.
+func (s *Server) latestStableAPIFirmwareVersionForDevice(device *data.Device) string {
+	for _, v := range s.GetAvailableFirmwareVersionsForDevice(device) {
+		if validAPIFirmwareVersion(v) && semver.Prerelease(v) == "" {
+			return v
+		}
+	}
+	return ""
+}
+
 // safeHTTPSURL returns raw unchanged if it is a valid https:// URL with a host and no
 // embedded user credentials, or "" otherwise.
 func safeHTTPSURL(raw string) string {
