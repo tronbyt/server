@@ -571,3 +571,76 @@ func TestWebsockets_FailedOTAClearDoesNotResendAndRecovers(t *testing.T) {
 	s.Broadcaster.Notify("testdevice", DeviceCommandMessage{Payload: sentinel1})
 	assert.Equal(t, []string{expectedURL}, readUntilReboot())
 }
+
+// If storage replaces pending_update_url U with V between the WebSocket write of U
+// and the conditional DB clear, U must still be written only once on this connection
+// (reconciliation must not resend stale in-memory U).
+func TestWebsockets_ReplacedPendingURLBetweenWriteAndClearWritesOriginalOnce(t *testing.T) {
+	s := newTestServerAPI(t)
+
+	urlU := "http://192.168.1.10:8000/static/firmware/releases/v1.7.4/tidbyt-gen1.bin"
+	urlV := "http://192.168.1.10:8000/static/firmware/releases/v1.7.5/tidbyt-gen1.bin"
+
+	// Simulate in-memory device reloaded with U while storage was concurrently
+	// overwritten with V before clearPendingOTAIfMatching runs.
+	var device data.Device
+	require.NoError(t, s.DB.First(&device, "id = ?", "testdevice").Error)
+	device.PendingUpdateURL = urlU
+	require.NoError(t, s.DB.Model(&data.Device{}).Where("id = ?", "testdevice").Update("pending_update_url", urlV).Error)
+
+	// Call writeWSDeviceCommand with stale in-memory device.PendingUpdateURL == urlU
+	// (matching what wsWriteLoop has after reload + concurrent overwrite in DB to urlV),
+	// then run sendPendingOTAIfPresent on the same connection.
+	var tracker wsOTATracker
+	payloadU, err := json.Marshal(map[string]string{"ota_url": urlU})
+	require.NoError(t, err)
+
+	// Use a dedicated server/client WS pair to inspect exact frames written by writeWSDeviceCommand + sendPendingOTAIfPresent.
+	receivedCh := make(chan []string, 1)
+	wsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srvConn, err := s.Upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = srvConn.Close() }()
+
+		_ = s.writeWSDeviceCommand(r.Context(), srvConn, &device, payloadU, &tracker)
+		_ = s.sendPendingOTAIfPresent(r.Context(), srvConn, &device, &tracker)
+		_ = srvConn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
+	}))
+	defer wsSrv.Close()
+
+	clientConn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(wsSrv.URL, "http"), nil)
+	require.NoError(t, err)
+	defer func() { _ = clientConn.Close() }()
+	require.NoError(t, clientConn.SetReadDeadline(time.Now().Add(5*time.Second)))
+
+	go func() {
+		var urls []string
+		for {
+			msgType, payload, err := clientConn.ReadMessage()
+			if err != nil {
+				receivedCh <- urls
+				return
+			}
+			if msgType == websocket.TextMessage {
+				var cmd struct {
+					OTAURL string `json:"ota_url"`
+				}
+				if err := json.Unmarshal(payload, &cmd); err == nil && cmd.OTAURL != "" {
+					urls = append(urls, cmd.OTAURL)
+				}
+			}
+		}
+	}()
+
+	got := <-receivedCh
+	uCount := 0
+	for _, u := range got {
+		if u == urlU {
+			uCount++
+		}
+	}
+	assert.Equal(t, 1, uCount, "original URL U must be written exactly once, got: %v", got)
+	assert.Equal(t, []string{urlU, urlV}, got, "should deliver U once and then V once")
+}

@@ -1106,8 +1106,9 @@ func otaURLFromCommandPayload(payload []byte) (string, bool) {
 }
 
 // clearPendingOTAIfMatching clears a staged OTA URL only when it matches what was delivered.
-// It returns true when the database query succeeds (meaning the row no longer holds deliveredURL)
-// and false when the database update fails.
+// When zero rows match (the row was already cleared or replaced in storage), it refreshes
+// device.PendingUpdateURL from storage so in-memory state does not remain stale.
+// It returns true only when storage is confirmed to no longer hold deliveredURL.
 func (s *Server) clearPendingOTAIfMatching(ctx context.Context, device *data.Device, deliveredURL string) bool {
 	if deliveredURL == "" {
 		return true
@@ -1119,8 +1120,15 @@ func (s *Server) clearPendingOTAIfMatching(ctx context.Context, device *data.Dev
 	}
 	if rows > 0 {
 		device.PendingUpdateURL = ""
+		return true
 	}
-	return true
+	fresh, err := gorm.G[data.Device](s.DB).Where("id = ?", device.ID).First(ctx)
+	if err != nil {
+		slog.Error("Failed to refresh pending update after zero-row clear", "error", err, "device", device.ID)
+		return false
+	}
+	device.PendingUpdateURL = fresh.PendingUpdateURL
+	return device.PendingUpdateURL != deliveredURL
 }
 
 // sendPendingHTTPDeviceHeaders injects pending sound, volume, and OTA headers into HTTP device responses.

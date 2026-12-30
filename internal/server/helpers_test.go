@@ -348,6 +348,25 @@ func TestClearPendingOTAIfMatching(t *testing.T) {
 	assert.Empty(t, stored.PendingUpdateURL)
 }
 
+func TestClearPendingOTAIfMatchingRefreshesOnZeroRow(t *testing.T) {
+	s := newTestServerAPI(t)
+	urlU := "http://example.com/firmware-u.bin"
+	urlV := "http://example.com/firmware-v.bin"
+	device := data.Device{
+		ID:               "otareplace",
+		Username:         "testuser",
+		PendingUpdateURL: urlU,
+	}
+	require.NoError(t, s.DB.Create(&device).Error)
+
+	// Simulate another writer replacing U with V in DB while in-memory device still holds U.
+	require.NoError(t, s.DB.Model(&data.Device{}).Where("id = ?", "otareplace").Update("pending_update_url", urlV).Error)
+
+	cleared := s.clearPendingOTAIfMatching(context.Background(), &device, urlU)
+	assert.True(t, cleared, "DB no longer holds U")
+	assert.Equal(t, urlV, device.PendingUpdateURL, "in-memory device must refresh to stored URL V instead of staying stale U")
+}
+
 // TestGetBaseURLKeepsDefaultPort keeps OIDC redirect URIs as they were.
 func TestGetBaseURLKeepsDefaultPort(t *testing.T) {
 	s := &Server{}
