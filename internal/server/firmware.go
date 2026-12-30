@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"tronbyt-server/internal/data"
 	"tronbyt-server/internal/firmware"
@@ -1344,4 +1345,194 @@ func (s *Server) GetLatestFirmwareVersion() string {
 		}
 	}
 	return ""
+}
+
+const (
+	defaultOTAAPICooldown       = 5 * time.Minute
+	maxAPIReleaseNotesBodyBytes = 16384
+)
+
+// validAPIFirmwareVersion reports whether version is a canonical-style semver tag
+// safe to use on the REST API (rejects non-semver tags like "alpha", build metadata,
+// path separators, and traversal sequences).
+func validAPIFirmwareVersion(version string) bool {
+	if version == "" || len(version) > 64 {
+		return false
+	}
+	if strings.Contains(version, "..") || strings.ContainsAny(version, `/\`) {
+		return false
+	}
+	return semver.IsValid(version) && firmwareVersionTagPattern.MatchString(version)
+}
+
+// safeHTTPSURL returns raw unchanged if it is a valid https:// URL with a host and no
+// embedded user credentials, or "" otherwise.
+func safeHTTPSURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Hostname() == "" || u.User != nil {
+		return ""
+	}
+	return raw
+}
+
+// truncateUTF8 trims s to at most maxBytes without splitting a multi-byte UTF-8 rune.
+func truncateUTF8(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	for maxBytes > 0 && !utf8.RuneStart(s[maxBytes]) {
+		maxBytes--
+	}
+	return s[:maxBytes]
+}
+
+// deviceTrustedOTABaseURL resolves the OTA download base URL strictly from the device's
+// stored URL (Info.ImageURL, falling back to ImgURL). It never trusts HTTP request headers.
+func deviceTrustedOTABaseURL(device *data.Device) (string, bool) {
+	if device == nil {
+		return "", false
+	}
+	candidates := make([]string, 0, 2)
+	if device.Info.ImageURL != nil {
+		candidates = append(candidates, *device.Info.ImageURL)
+	}
+	candidates = append(candidates, device.ImgURL)
+
+	for _, raw := range candidates {
+		base := deviceURLBase(raw)
+		if base == "" {
+			continue
+		}
+		u, err := url.Parse(base)
+		if err != nil || u.Hostname() == "" || u.User != nil {
+			continue
+		}
+		return base, true
+	}
+	return "", false
+}
+
+// deviceHasFirmwareBinary verifies via os.Root that a non-empty regular binary for device
+// exists in the local release cache for version.
+func (s *Server) deviceHasFirmwareBinary(device *data.Device, version string) (string, bool) {
+	if device == nil || !validAPIFirmwareVersion(version) {
+		return "", false
+	}
+	binName := device.Type.FirmwareFilename(device.SwapColors)
+	if binName == "" {
+		return "", false
+	}
+	releaseRoot, err := s.openFirmwareReleaseRoot(version)
+	if err != nil {
+		return "", false
+	}
+	defer func() { _ = releaseRoot.Close() }()
+
+	stat, err := releaseRoot.Stat(binName)
+	if err != nil || stat.IsDir() || stat.Size() == 0 {
+		return "", false
+	}
+	return binName, true
+}
+
+// readCachedFirmwareReleaseInfoForDevice reads release metadata strictly from local cache
+// with zero outbound network requests.
+func (s *Server) readCachedFirmwareReleaseInfoForDevice(device *data.Device, version string) *FirmwareReleaseInfo {
+	if !validAPIFirmwareVersion(version) {
+		return nil
+	}
+	targetRepo := "firmware-esp32"
+	if isTronberryDevice(device) {
+		targetRepo = "tronberry"
+	}
+	return s.readFirmwareReleaseInfo(version, fmt.Sprintf("release-%s.json", targetRepo), "release.json")
+}
+
+// firmwareReleaseURLForDevice returns a validated https:// release URL for version from
+// local cache (falling back to the configured GitHub release tag URL without network I/O).
+func (s *Server) firmwareReleaseURLForDevice(device *data.Device, version string) string {
+	if !validAPIFirmwareVersion(version) {
+		return ""
+	}
+	if info := s.readCachedFirmwareReleaseInfoForDevice(device, version); info != nil {
+		if safe := safeHTTPSURL(info.HTMLURL); safe != "" {
+			return safe
+		}
+		// Cache explicitly contained an unsafe URL; do not fall through to it.
+		if strings.TrimSpace(info.HTMLURL) != "" {
+			return ""
+		}
+	}
+	repoURL := os.Getenv("FIRMWARE_REPO")
+	defaultOwner, defaultRepo := "tronbyt", "firmware-esp32"
+	if isTronberryDevice(device) {
+		repoURL = os.Getenv("TRONBERRY_REPO")
+		defaultOwner, defaultRepo = "tronbyt", "tronberry"
+	}
+	if repoURL == "none" {
+		return ""
+	}
+	owner, repo := parseOwnerRepo(repoURL, defaultOwner, defaultRepo)
+	return safeHTTPSURL(fmt.Sprintf("https://github.com/%s/%s/releases/tag/%s", owner, repo, url.PathEscape(version)))
+}
+
+func (s *Server) otaAPICooldownDuration() time.Duration {
+	if s.otaAPICooldown > 0 {
+		return s.otaAPICooldown
+	}
+	return defaultOTAAPICooldown
+}
+
+func (s *Server) reserveOTAAPICooldown(deviceID string, now time.Time) (prev time.Time, hadPrev bool, retryAfter time.Duration) {
+	s.otaAPICooldownMu.Lock()
+	defer s.otaAPICooldownMu.Unlock()
+	if s.otaAPILastTriggered == nil {
+		s.otaAPILastTriggered = make(map[string]time.Time)
+	}
+	if last, exists := s.otaAPILastTriggered[deviceID]; exists {
+		cooldown := s.otaAPICooldownDuration()
+		if elapsed := now.Sub(last); elapsed < cooldown {
+			return last, true, cooldown - elapsed
+		}
+		prev, hadPrev = last, true
+	}
+	s.otaAPILastTriggered[deviceID] = now
+	return prev, hadPrev, 0
+}
+
+func (s *Server) rollbackOTAAPICooldown(deviceID string, prev time.Time, hadPrev bool) {
+	s.otaAPICooldownMu.Lock()
+	defer s.otaAPICooldownMu.Unlock()
+	if hadPrev {
+		s.otaAPILastTriggered[deviceID] = prev
+	} else {
+		delete(s.otaAPILastTriggered, deviceID)
+	}
+}
+
+// stagePendingOTA atomically sets pending_update_url when no OTA is currently pending
+// and wakes any connected WebSocket client.
+func (s *Server) stagePendingOTA(ctx context.Context, device *data.Device, updateURL string) (alreadyPending bool, err error) {
+	jsonPayload, err := json.Marshal(map[string]string{"ota_url": updateURL})
+	if err != nil {
+		return false, err
+	}
+
+	rows, err := gorm.G[data.Device](s.DB).
+		Where("id = ? AND (pending_update_url = '' OR pending_update_url IS NULL)", device.ID).
+		Update(ctx, "pending_update_url", updateURL)
+	if err != nil {
+		return false, err
+	}
+	if rows == 0 {
+		return true, nil
+	}
+
+	device.PendingUpdateURL = updateURL
+	s.Broadcaster.Notify(device.ID, DeviceCommandMessage{Payload: jsonPayload})
+	return false, nil
 }

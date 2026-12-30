@@ -14,7 +14,7 @@ or
 ?key=<api-key>
 ```
 
-API keys are generated per-device in the web UI. Each key is scoped to a single device.
+User API keys grant access to all devices owned by the user; per-device API keys are scoped to a single device. High-privilege endpoints such as `POST /v0/devices/{id}/ota` require a **User API key** passed via the `Authorization: Bearer` header (device API keys and `?key=` query parameters are rejected).
 
 ---
 
@@ -67,10 +67,18 @@ Returns all devices accessible to the authenticated API key.
       },
       "lastSeen": "2024-01-01T00:00:00Z",
       "info": {
-        "firmwareVersion": "1.0.0",
-        "firmwareType": "gen1",
+        "firmwareVersion": "1.7.4",
+        "firmwareType": "ESP32",
         "protocolVersion": 1,
         "macAddress": "aa:bb:cc:dd:ee:ff"
+      },
+      "firmware": {
+        "otaSupported": true,
+        "installedVersion": "v1.7.4",
+        "latestVersion": "v1.7.5",
+        "updateAvailable": true,
+        "pendingUpdate": false,
+        "releaseUrl": "https://github.com/tronbyt/firmware-esp32/releases/tag/v1.7.5"
       },
       "autoDim": false
     }
@@ -147,21 +155,68 @@ Sends a reboot command to the device via WebSocket. Returns immediately; the dev
 
 **Response:** `200 OK` — `"Reboot command sent."`
 
+### Get Cached Firmware Release Notes
+
+```
+GET /v0/devices/{id}/firmware/release_notes?version=v1.7.5
+```
+
+Returns locally cached release notes for a firmware version available to the device. Reads from the server's local cache only (never makes outbound GitHub requests). If `version` is omitted, defaults to the latest stable version cached for this device.
+
+**Response (`200 OK`):**
+```json
+{
+  "version": "v1.7.5",
+  "name": "v1.7.5",
+  "body": "Release notes markdown (capped at 16 KiB)",
+  "url": "https://github.com/tronbyt/firmware-esp32/releases/tag/v1.7.5"
+}
+```
+
 ### Trigger OTA Firmware Update
 
 ```
-POST /devices/{id}/ota
+POST /v0/devices/{id}/ota
+Authorization: Bearer <user-api-key>
+Content-Type: application/json
 ```
 
-Triggers an Over-The-Air (OTA) firmware update for the device. The server serves the binary and notifies the device via WebSocket (`{"ota_url": "..."}`) or HTTP response header (`Tronbyt-OTA-URL: ...`).
+Queues an Over-The-Air (OTA) firmware update from the server's cached official firmware releases and notifies the device via WebSocket (`{"ota_url": "..."}`) or HTTP response header (`Tronbyt-OTA-URL: ...`).
 
 Supported on all OTA-capable devices:
 - ESP32 devices (`Tidbyt Gen 1`, `Tidbyt Gen 2`, `Tronbyt S3`, `MatrixPortal S3`, `Waveshare S3`, etc.) running firmware v1.4.6 or newer.
 - Raspberry Pi devices running Tronberry (`Raspberry Pi`, `Raspberry Pi Wide`, `Raspberry Pi Square`).
 
-**Form Parameters (URL-encoded or multipart):**
-- `version`: (Optional) Release tag (e.g. `v1.6.6` for ESP32 or `v0.2.0` for Tronberry). Defaults to the latest available version containing a binary for this device type.
-- `firmware_file`: (Optional multipart file) Custom compiled binary to upload and flash/run on the device.
+**Security requirements:**
+- Requires a **User API key** via the `Authorization: Bearer` header (Device API keys return `403`, `?key=` query parameters return `401`).
+- Only server-cached official semver release binaries are permitted. Custom binary (`firmware_file`) uploads are only available through the authenticated Web UI (`POST /devices/{id}/ota`).
+- The OTA download URL is derived exclusively from the device's configured server URL (`info.imageUrl` / `img_url`), never from request `Host` or `X-Forwarded-*` headers.
+- Enforces a per-device cooldown (5 minutes) and prevents queuing duplicate pending updates.
+
+**Request (optional — empty body or `{}` defaults to latest stable version):**
+```json
+{
+  "version": "v1.7.5",
+  "force": false
+}
+```
+
+| Field | Required | Description |
+|-------|----------|-------------|
+| `version` | No | Semver release tag (e.g. `"v1.7.5"` for ESP32 or `"v0.2.0"` for Tronberry). Defaults to the latest stable version cached for this device type. Non-semver tags (such as `"alpha"`) are rejected. |
+| `force` | No | If `false` (default), rejects target versions older than or equal to the device's currently installed version (`409 Conflict`). Set to `true` to allow downgrades or reinstalls of cached semver releases. |
+
+**Responses:**
+- `202 Accepted` — `{"status":"queued","device":"gen1","version":"v1.7.5"}`
+- `400 Bad Request` — Invalid JSON, unknown fields, or invalid/non-semver version
+- `401 Unauthorized` — Missing/invalid token or `?key=` query parameter used
+- `403 Forbidden` — Device API key used instead of a User API key, or cross-site browser request blocked
+- `404 Not Found` — Device not found, or requested firmware binary is not cached for this device
+- `409 Conflict` — An OTA update is already pending, or target version is not newer than installed (without `"force": true`)
+- `413 Request Entity Too Large` — Request body exceeds 4 KiB
+- `415 Unsupported Media Type` — Non-JSON `Content-Type`
+- `422 Unprocessable Entity` — Device is not OTA-capable or has no reachable server URL configured
+- `429 Too Many Requests` — Per-device OTA cooldown is active (`Retry-After` header set)
 
 ### Update Firmware Settings
 
