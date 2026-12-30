@@ -437,17 +437,18 @@ func TestWebsockets_QueuedNotificationBeforeOTADeliversOnce(t *testing.T) {
 	}
 
 	expectedURL := "http://192.168.1.10:8000/static/firmware/releases/v1.7.5/tidbyt-gen1.bin"
-	var device data.Device
-	require.NoError(t, s.DB.First(&device, "id = ?", "testdevice").Error)
 
-	// Queue a generic notification first, then stage the OTA (persists DB + queues DeviceCommandMessage),
-	// followed by a sentinel non-OTA command so we know the loop processed every queued broadcast.
-	s.Broadcaster.Notify("testdevice", nil)
-	alreadyPending, err := s.stagePendingOTA(context.Background(), &device, expectedURL)
+	// Persist pending_update_url BEFORE queuing any notifications so the first generic
+	// notification is guaranteed to see the staged URL on reload and deliver it via
+	// reconciliation, followed by the queued OTA DeviceCommandMessage.
+	require.NoError(t, s.DB.Model(&data.Device{}).Where("id = ?", "testdevice").Update("pending_update_url", expectedURL).Error)
+	otaPayload, err := json.Marshal(map[string]string{"ota_url": expectedURL})
 	require.NoError(t, err)
-	require.False(t, alreadyPending)
 	sentinelPayload, err := json.Marshal(map[string]bool{"reboot": true})
 	require.NoError(t, err)
+
+	s.Broadcaster.Notify("testdevice", nil)
+	s.Broadcaster.Notify("testdevice", DeviceCommandMessage{Payload: otaPayload})
 	s.Broadcaster.Notify("testdevice", DeviceCommandMessage{Payload: sentinelPayload})
 
 	var otaURLs []string
@@ -473,4 +474,100 @@ func TestWebsockets_QueuedNotificationBeforeOTADeliversOnce(t *testing.T) {
 	}
 
 	assert.Equal(t, []string{expectedURL}, otaURLs, "staged OTA must be delivered exactly once")
+}
+
+// If clearing pending_update_url in the DB fails after writing ota_url over a
+// live WebSocket, that connection must not resend the same URL on subsequent
+// reloads, must retry only the DB clear without closing the socket, and once
+// cleared must allow a later re-staging of the same URL to be delivered.
+func TestWebsockets_FailedOTAClearDoesNotResendAndRecovers(t *testing.T) {
+	s := newTestServerAPI(t)
+
+	ts := httptest.NewServer(s)
+	defer ts.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/testdevice/ws"
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+
+	for {
+		msgType, _, err := conn.ReadMessage()
+		require.NoError(t, err)
+		if msgType == websocket.BinaryMessage {
+			break
+		}
+	}
+
+	// Simulate transient DB failure specifically when clearing pending_update_url.
+	require.NoError(t, s.DB.Exec(`
+		CREATE TRIGGER fail_ota_clear
+		BEFORE UPDATE OF pending_update_url ON devices
+		WHEN NEW.pending_update_url = ''
+		BEGIN
+			SELECT RAISE(ABORT, 'simulated db clear failure');
+		END;
+	`).Error)
+
+	expectedURL := "http://192.168.1.10:8000/static/firmware/releases/v1.7.5/tidbyt-gen1.bin"
+	var device data.Device
+	require.NoError(t, s.DB.First(&device, "id = ?", "testdevice").Error)
+
+	alreadyPending, err := s.stagePendingOTA(context.Background(), &device, expectedURL)
+	require.NoError(t, err)
+	require.False(t, alreadyPending)
+
+	// Trigger an extra reload while clear is still failing, then a sentinel command.
+	s.Broadcaster.Notify("testdevice", nil)
+	sentinel1, err := json.Marshal(map[string]bool{"reboot": true})
+	require.NoError(t, err)
+	s.Broadcaster.Notify("testdevice", DeviceCommandMessage{Payload: sentinel1})
+
+	readUntilReboot := func() []string {
+		var urls []string
+		for {
+			msgType, payload, err := conn.ReadMessage()
+			require.NoError(t, err)
+			if msgType != websocket.TextMessage {
+				continue
+			}
+			var cmd struct {
+				OTAURL string `json:"ota_url"`
+				Reboot bool   `json:"reboot"`
+			}
+			if err := json.Unmarshal(payload, &cmd); err == nil {
+				if cmd.OTAURL != "" {
+					urls = append(urls, cmd.OTAURL)
+				}
+				if cmd.Reboot {
+					return urls
+				}
+			}
+		}
+	}
+
+	// Even though DB clear failed, ota_url must be written only once and the socket stays open.
+	assert.Equal(t, []string{expectedURL}, readUntilReboot())
+
+	var stored data.Device
+	require.NoError(t, s.DB.First(&stored, "id = ?", "testdevice").Error)
+	assert.Equal(t, expectedURL, stored.PendingUpdateURL)
+
+	// Restore DB clears; next reload must clear DB without resending ota_url.
+	require.NoError(t, s.DB.Exec(`DROP TRIGGER fail_ota_clear`).Error)
+	s.Broadcaster.Notify("testdevice", nil)
+	s.Broadcaster.Notify("testdevice", DeviceCommandMessage{Payload: sentinel1})
+	assert.Empty(t, readUntilReboot(), "recovery clear must not resend ota_url")
+
+	require.NoError(t, s.DB.First(&stored, "id = ?", "testdevice").Error)
+	assert.Empty(t, stored.PendingUpdateURL)
+
+	// Re-staging the same URL after successful clear must be delivered once.
+	alreadyPending, err = s.stagePendingOTA(context.Background(), &stored, expectedURL)
+	require.NoError(t, err)
+	require.False(t, alreadyPending)
+	s.Broadcaster.Notify("testdevice", DeviceCommandMessage{Payload: sentinel1})
+	assert.Equal(t, []string{expectedURL}, readUntilReboot())
 }

@@ -89,27 +89,62 @@ func (s *Server) unregisterDeviceWS(deviceID string, stop *deviceWSStop) {
 	s.activeDeviceWS.CompareAndDelete(deviceID, stop)
 }
 
+// wsOTATracker records an OTA URL already written on a single live WebSocket
+// connection while clearing pending_update_url in the database has not yet
+// succeeded, preventing duplicate ota_url writes while retrying only the clear.
+type wsOTATracker struct {
+	deliveredURL string
+}
+
 // writeWSDeviceCommand sends a JSON command and clears a matching staged OTA URL on success.
 // For staged OTA commands, it skips writing if the URL is no longer pending (e.g. already
-// delivered by reconciliation) so each update produces at most one ota_url message.
-func (s *Server) writeWSDeviceCommand(ctx context.Context, conn *websocket.Conn, device *data.Device, payload []byte) error {
+// delivered by reconciliation) or was already written on this connection while a DB clear
+// is being retried, so each update produces at most one ota_url message per connection.
+func (s *Server) writeWSDeviceCommand(ctx context.Context, conn *websocket.Conn, device *data.Device, payload []byte, tracker *wsOTATracker) error {
 	otaURL, isOTA := otaURLFromCommandPayload(payload)
-	if isOTA && device.PendingUpdateURL != otaURL {
-		return nil
+	if isOTA {
+		if device.PendingUpdateURL != otaURL {
+			if tracker != nil && tracker.deliveredURL != "" && device.PendingUpdateURL != tracker.deliveredURL {
+				tracker.deliveredURL = ""
+			}
+			return nil
+		}
+		if tracker != nil && tracker.deliveredURL == otaURL {
+			if s.clearPendingOTAIfMatching(ctx, device, otaURL) {
+				tracker.deliveredURL = ""
+			}
+			return nil
+		}
 	}
 	if err := conn.WriteMessage(websocket.TextMessage, payload); err != nil {
 		return err
 	}
 	if isOTA {
-		s.clearPendingOTAIfMatching(ctx, device, otaURL)
+		if s.clearPendingOTAIfMatching(ctx, device, otaURL) {
+			if tracker != nil {
+				tracker.deliveredURL = ""
+			}
+		} else if tracker != nil {
+			tracker.deliveredURL = otaURL
+		}
 	}
 	return nil
 }
 
 // sendPendingOTAIfPresent delivers device.PendingUpdateURL over the live WebSocket
-// if one is staged and clears it on successful write.
-func (s *Server) sendPendingOTAIfPresent(ctx context.Context, conn *websocket.Conn, device *data.Device) error {
+// if one is staged and clears it on successful write. If the URL was already written
+// on this connection while an earlier DB clear failed, it retries only the clear.
+func (s *Server) sendPendingOTAIfPresent(ctx context.Context, conn *websocket.Conn, device *data.Device, tracker *wsOTATracker) error {
 	if device.PendingUpdateURL == "" {
+		if tracker != nil && tracker.deliveredURL != "" {
+			tracker.deliveredURL = ""
+		}
+		return nil
+	}
+	if tracker != nil && tracker.deliveredURL == device.PendingUpdateURL {
+		if s.clearPendingOTAIfMatching(ctx, device, tracker.deliveredURL) {
+			tracker.deliveredURL = ""
+		}
 		return nil
 	}
 	slog.Info("Sending pending OTA update over WS", "device", device.ID, "url", device.PendingUpdateURL)
@@ -118,18 +153,18 @@ func (s *Server) sendPendingOTAIfPresent(ctx context.Context, conn *websocket.Co
 		slog.Error("Failed to marshal pending OTA payload", "device", device.ID, "error", err)
 		return nil
 	}
-	return s.writeWSDeviceCommand(ctx, conn, device, jsonPayload)
+	return s.writeWSDeviceCommand(ctx, conn, device, jsonPayload, tracker)
 }
 
 // sendPendingOTAOnWSConnect delivers a staged OTA URL when a device opens a new WebSocket.
-func (s *Server) sendPendingOTAOnWSConnect(ctx context.Context, conn *websocket.Conn, device *data.Device) {
+func (s *Server) sendPendingOTAOnWSConnect(ctx context.Context, conn *websocket.Conn, device *data.Device, tracker *wsOTATracker) {
 	fresh, err := gorm.G[data.Device](s.DB).Where("id = ?", device.ID).First(ctx)
 	if err != nil {
 		slog.Error("Failed to reload device for pending OTA", "device", device.ID, "error", err)
 		return
 	}
 	device.PendingUpdateURL = fresh.PendingUpdateURL
-	if err := s.sendPendingOTAIfPresent(ctx, conn, device); err != nil {
+	if err := s.sendPendingOTAIfPresent(ctx, conn, device, tracker); err != nil {
 		slog.Error("Failed to send pending OTA on WS connect", "device", device.ID, "error", err)
 	}
 }
@@ -319,10 +354,11 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 func (s *Server) wsWriteLoop(ctx context.Context, conn *websocket.Conn, initialDevice *data.Device, user *data.User, ackCh <-chan WSMessage, broadcastCh <-chan any, stopCh <-chan struct{}, baseURL string) {
 	var pendingImage []byte
 	var pendingPreview *DevicePreviewMessage
+	var otaTracker wsOTATracker
 	device := *initialDevice
 	lastSentBrightness := -1
 	lastSentVolume := -1
-	s.sendPendingOTAOnWSConnect(ctx, conn, &device)
+	s.sendPendingOTAOnWSConnect(ctx, conn, &device, &otaTracker)
 	sendImmediate := false
 
 	// waitForUpdate waits for a device update, or a timeout, before the loop retries.
@@ -342,7 +378,7 @@ func (s *Server) wsWriteLoop(ctx context.Context, conn *websocket.Conn, initialD
 
 			switch v := val.(type) {
 			case DeviceCommandMessage:
-				if err := s.writeWSDeviceCommand(ctx, conn, &device, v.Payload); err != nil {
+				if err := s.writeWSDeviceCommand(ctx, conn, &device, v.Payload, &otaTracker); err != nil {
 					slog.Error("Failed to write command to WS", "error", err)
 					return false
 				}
@@ -358,7 +394,7 @@ func (s *Server) wsWriteLoop(ctx context.Context, conn *websocket.Conn, initialD
 					sendImmediate = true
 				}
 			}
-			if err := s.sendPendingOTAIfPresent(ctx, conn, &device); err != nil {
+			if err := s.sendPendingOTAIfPresent(ctx, conn, &device, &otaTracker); err != nil {
 				slog.Error("Failed to write pending OTA command to WS", "error", err)
 				return false
 			}
@@ -370,7 +406,7 @@ func (s *Server) wsWriteLoop(ctx context.Context, conn *websocket.Conn, initialD
 				return false
 			}
 			device = *reloadedDevice
-			if err := s.sendPendingOTAIfPresent(ctx, conn, &device); err != nil {
+			if err := s.sendPendingOTAIfPresent(ctx, conn, &device, &otaTracker); err != nil {
 				slog.Error("Failed to write pending OTA command to WS", "error", err)
 				return false
 			}
@@ -523,7 +559,7 @@ func (s *Server) wsWriteLoop(ctx context.Context, conn *websocket.Conn, initialD
 
 						switch v := val.(type) {
 						case DeviceCommandMessage:
-							if err := s.writeWSDeviceCommand(ctx, conn, &device, v.Payload); err != nil {
+							if err := s.writeWSDeviceCommand(ctx, conn, &device, v.Payload, &otaTracker); err != nil {
 								slog.Error("Failed to write command to WS", "error", err)
 								if timer != nil {
 									timer.Stop()
@@ -571,7 +607,7 @@ func (s *Server) wsWriteLoop(ctx context.Context, conn *websocket.Conn, initialD
 								lastSentVolume = newVolume
 							}
 						}
-						if err := s.sendPendingOTAIfPresent(ctx, conn, &device); err != nil {
+						if err := s.sendPendingOTAIfPresent(ctx, conn, &device, &otaTracker); err != nil {
 							slog.Error("Failed to write pending OTA command to WS", "error", err)
 							if timer != nil {
 								timer.Stop()
@@ -641,7 +677,7 @@ func (s *Server) wsWriteLoop(ctx context.Context, conn *websocket.Conn, initialD
 								return
 							}
 							device = *reloadedDevice
-							if err := s.sendPendingOTAIfPresent(ctx, conn, &device); err != nil {
+							if err := s.sendPendingOTAIfPresent(ctx, conn, &device, &otaTracker); err != nil {
 								slog.Error("Failed to write pending OTA command to WS", "error", err)
 								skipTimer.Stop()
 								return
@@ -855,14 +891,14 @@ func (s *Server) wsWriteLoop(ctx context.Context, conn *websocket.Conn, initialD
 							}
 
 							if isCommand {
-								if err := s.writeWSDeviceCommand(ctx, conn, &device, cmdPayload); err != nil {
+								if err := s.writeWSDeviceCommand(ctx, conn, &device, cmdPayload, &otaTracker); err != nil {
 									slog.Error("Failed to write command to WS", "error", err)
 									if timer != nil {
 										timer.Stop()
 									}
 									return
 								}
-								if err := s.sendPendingOTAIfPresent(ctx, conn, &device); err != nil {
+								if err := s.sendPendingOTAIfPresent(ctx, conn, &device, &otaTracker); err != nil {
 									slog.Error("Failed to write pending OTA command to WS", "error", err)
 									if timer != nil {
 										timer.Stop()
@@ -872,7 +908,7 @@ func (s *Server) wsWriteLoop(ctx context.Context, conn *websocket.Conn, initialD
 								continue
 							}
 
-							if err := s.sendPendingOTAIfPresent(ctx, conn, &device); err != nil {
+							if err := s.sendPendingOTAIfPresent(ctx, conn, &device, &otaTracker); err != nil {
 								slog.Error("Failed to write pending OTA command to WS", "error", err)
 								if timer != nil {
 									timer.Stop()
@@ -1117,11 +1153,11 @@ func (s *Server) wsWriteLoop(ctx context.Context, conn *websocket.Conn, initialD
 
 				if isCommand {
 					// It's a command, send it directly as JSON (TextMessage)
-					if err := s.writeWSDeviceCommand(ctx, conn, &device, cmdPayload); err != nil {
+					if err := s.writeWSDeviceCommand(ctx, conn, &device, cmdPayload, &otaTracker); err != nil {
 						slog.Error("Failed to write command to WS", "error", err)
 						return
 					}
-					if err := s.sendPendingOTAIfPresent(ctx, conn, &device); err != nil {
+					if err := s.sendPendingOTAIfPresent(ctx, conn, &device, &otaTracker); err != nil {
 						slog.Error("Failed to write pending OTA command to WS", "error", err)
 						return
 					}
@@ -1129,7 +1165,7 @@ func (s *Server) wsWriteLoop(ctx context.Context, conn *websocket.Conn, initialD
 					continue
 				}
 
-				if err := s.sendPendingOTAIfPresent(ctx, conn, &device); err != nil {
+				if err := s.sendPendingOTAIfPresent(ctx, conn, &device, &otaTracker); err != nil {
 					slog.Error("Failed to write pending OTA command to WS", "error", err)
 					return
 				}
