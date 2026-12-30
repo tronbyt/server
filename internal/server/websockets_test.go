@@ -412,3 +412,65 @@ func TestWebsockets_PendingOTADeliveredAfterDroppedNotification(t *testing.T) {
 		assert.Empty(c, updated.PendingUpdateURL)
 	}, 2*time.Second, 50*time.Millisecond)
 }
+
+// Queuing a generic notification ahead of a staged OTA command must still
+// deliver exactly one ota_url message over the live WebSocket (no duplicate).
+func TestWebsockets_QueuedNotificationBeforeOTADeliversOnce(t *testing.T) {
+	s := newTestServerAPI(t)
+
+	ts := httptest.NewServer(s)
+	defer ts.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/testdevice/ws"
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+
+	for {
+		msgType, _, err := conn.ReadMessage()
+		require.NoError(t, err)
+		if msgType == websocket.BinaryMessage {
+			break
+		}
+	}
+
+	expectedURL := "http://192.168.1.10:8000/static/firmware/releases/v1.7.5/tidbyt-gen1.bin"
+	var device data.Device
+	require.NoError(t, s.DB.First(&device, "id = ?", "testdevice").Error)
+
+	// Queue a generic notification first, then stage the OTA (persists DB + queues DeviceCommandMessage),
+	// followed by a sentinel non-OTA command so we know the loop processed every queued broadcast.
+	s.Broadcaster.Notify("testdevice", nil)
+	alreadyPending, err := s.stagePendingOTA(context.Background(), &device, expectedURL)
+	require.NoError(t, err)
+	require.False(t, alreadyPending)
+	sentinelPayload, err := json.Marshal(map[string]bool{"reboot": true})
+	require.NoError(t, err)
+	s.Broadcaster.Notify("testdevice", DeviceCommandMessage{Payload: sentinelPayload})
+
+	var otaURLs []string
+	sawSentinel := false
+	for !sawSentinel {
+		msgType, payload, err := conn.ReadMessage()
+		require.NoError(t, err)
+		if msgType != websocket.TextMessage {
+			continue
+		}
+		var cmd struct {
+			OTAURL string `json:"ota_url"`
+			Reboot bool   `json:"reboot"`
+		}
+		if err := json.Unmarshal(payload, &cmd); err == nil {
+			if cmd.OTAURL != "" {
+				otaURLs = append(otaURLs, cmd.OTAURL)
+			}
+			if cmd.Reboot {
+				sawSentinel = true
+			}
+		}
+	}
+
+	assert.Equal(t, []string{expectedURL}, otaURLs, "staged OTA must be delivered exactly once")
+}

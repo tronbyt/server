@@ -644,6 +644,26 @@ func TestAPIFirmwareDefaultExcludesPrereleaseAndBuildMetadata(t *testing.T) {
 	})
 }
 
+func TestOTAAPICooldownRollbackIgnoresNewerReservation(t *testing.T) {
+	s := newTestServerAPI(t)
+	s.otaAPICooldown = 5 * time.Minute
+
+	t1 := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	prev1, hadPrev1, retry1 := s.reserveOTAAPICooldown("testdevice", t1)
+	require.Zero(t, retry1)
+
+	// Simulate a later request reserving after the cooldown elapsed while t1 was stalled.
+	t2 := t1.Add(6 * time.Minute)
+	_, _, retry2 := s.reserveOTAAPICooldown("testdevice", t2)
+	require.Zero(t, retry2)
+
+	// Rolling back the stale t1 reservation must NOT erase t2's newer reservation.
+	s.rollbackOTAAPICooldown("testdevice", t1, prev1, hadPrev1)
+
+	_, _, retry3 := s.reserveOTAAPICooldown("testdevice", t2.Add(time.Minute))
+	assert.Positive(t, retry3, "stale rollback must not erase a newer cooldown reservation")
+}
+
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {

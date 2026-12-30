@@ -1533,9 +1533,13 @@ func (s *Server) reserveOTAAPICooldown(deviceID string, now time.Time) (prev tim
 	return prev, hadPrev, 0
 }
 
-func (s *Server) rollbackOTAAPICooldown(deviceID string, prev time.Time, hadPrev bool) {
+func (s *Server) rollbackOTAAPICooldown(deviceID string, reservedAt, prev time.Time, hadPrev bool) {
 	s.otaAPICooldownMu.Lock()
 	defer s.otaAPICooldownMu.Unlock()
+	cur, exists := s.otaAPILastTriggered[deviceID]
+	if !exists || !cur.Equal(reservedAt) {
+		return
+	}
 	if hadPrev {
 		s.otaAPILastTriggered[deviceID] = prev
 	} else {

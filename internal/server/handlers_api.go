@@ -1883,7 +1883,8 @@ func (s *Server) handleTriggerOTAAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	prev, hadPrev, retryAfter := s.reserveOTAAPICooldown(device.ID, time.Now())
+	reservedAt := time.Now()
+	prev, hadPrev, retryAfter := s.reserveOTAAPICooldown(device.ID, reservedAt)
 	if retryAfter > 0 {
 		secs := max(1, int(retryAfter.Seconds()))
 		w.Header().Set("Retry-After", strconv.Itoa(secs))
@@ -1895,13 +1896,13 @@ func (s *Server) handleTriggerOTAAPI(w http.ResponseWriter, r *http.Request) {
 
 	alreadyPending, err := s.stagePendingOTA(r.Context(), device, updateURL)
 	if err != nil {
-		s.rollbackOTAAPICooldown(device.ID, prev, hadPrev)
+		s.rollbackOTAAPICooldown(device.ID, reservedAt, prev, hadPrev)
 		slog.Error("Failed to stage API OTA update", "device", device.ID, "error", err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
 	}
 	if alreadyPending {
-		s.rollbackOTAAPICooldown(device.ID, prev, hadPrev)
+		s.rollbackOTAAPICooldown(device.ID, reservedAt, prev, hadPrev)
 		slog.Info("Rejected API OTA request: update already pending",
 			"username", user.Username, "device", device.ID, "remote_addr", r.RemoteAddr)
 		http.Error(w, "An OTA update is already pending for this device", http.StatusConflict)

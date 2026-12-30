@@ -90,11 +90,17 @@ func (s *Server) unregisterDeviceWS(deviceID string, stop *deviceWSStop) {
 }
 
 // writeWSDeviceCommand sends a JSON command and clears a matching staged OTA URL on success.
+// For staged OTA commands, it skips writing if the URL is no longer pending (e.g. already
+// delivered by reconciliation) so each update produces at most one ota_url message.
 func (s *Server) writeWSDeviceCommand(ctx context.Context, conn *websocket.Conn, device *data.Device, payload []byte) error {
+	otaURL, isOTA := otaURLFromCommandPayload(payload)
+	if isOTA && device.PendingUpdateURL != otaURL {
+		return nil
+	}
 	if err := conn.WriteMessage(websocket.TextMessage, payload); err != nil {
 		return err
 	}
-	if otaURL, ok := otaURLFromCommandPayload(payload); ok {
+	if isOTA {
 		s.clearPendingOTAIfMatching(ctx, device, otaURL)
 	}
 	return nil
