@@ -23,15 +23,18 @@ import (
 type contextKey string
 
 const (
-	userContextKey   contextKey = "user"
-	deviceContextKey contextKey = "device"
-	appContextKey    contextKey = "app"
+	userContextKey          contextKey = "user"
+	deviceContextKey        contextKey = "device"
+	appContextKey           contextKey = "app"
+	apiAuthViaDeviceKey     contextKey = "api_auth_via_device_key"
+	apiAuthViaQueryParamKey contextKey = "api_auth_via_query_param"
 )
 
 // APIAuthMiddleware authenticates requests using the Authorization header (API Key) or ?key= query parameter.
 func (s *Server) APIAuthMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var apiKey string
+		usedQueryParam := false
 		authHeader := r.Header.Get("Authorization")
 		if authHeader != "" {
 			parts := strings.Split(authHeader, " ")
@@ -42,6 +45,7 @@ func (s *Server) APIAuthMiddleware(next http.Handler) http.Handler {
 			}
 		} else if key := r.URL.Query().Get("key"); key != "" {
 			apiKey = key
+			usedQueryParam = true
 		}
 
 		if apiKey == "" {
@@ -67,6 +71,8 @@ func (s *Server) APIAuthMiddleware(next http.Handler) http.Handler {
 			}
 		} else {
 			ctx := context.WithValue(r.Context(), userContextKey, &user)
+			ctx = context.WithValue(ctx, apiAuthViaDeviceKey, false)
+			ctx = context.WithValue(ctx, apiAuthViaQueryParamKey, usedQueryParam)
 			next.ServeHTTP(w, r.WithContext(ctx))
 			return
 		}
@@ -97,6 +103,8 @@ func (s *Server) APIAuthMiddleware(next http.Handler) http.Handler {
 
 			ctx := context.WithValue(r.Context(), userContextKey, &owner)
 			ctx = context.WithValue(ctx, deviceContextKey, &device)
+			ctx = context.WithValue(ctx, apiAuthViaDeviceKey, true)
+			ctx = context.WithValue(ctx, apiAuthViaQueryParamKey, usedQueryParam)
 			next.ServeHTTP(w, r.WithContext(ctx))
 			return
 		}
@@ -104,6 +112,33 @@ func (s *Server) APIAuthMiddleware(next http.Handler) http.Handler {
 		slog.Info("API authentication failed")
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 	})
+}
+
+// RequireUserAPIKeyHeader restricts high-privilege API endpoints to User API keys
+// passed via an Authorization: Bearer header (rejecting Device API keys and ?key= query params).
+// Must run after APIAuthMiddleware.
+func (s *Server) RequireUserAPIKeyHeader(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		usedQueryParam, _ := r.Context().Value(apiAuthViaQueryParamKey).(bool)
+		if usedQueryParam || r.URL.Query().Has("key") {
+			http.Error(w, "Unauthorized: API key must be sent in the Authorization: Bearer header", http.StatusUnauthorized)
+			return
+		}
+
+		authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
+		parts := strings.SplitN(authHeader, " ", 2)
+		if len(parts) != 2 || !strings.EqualFold(parts[0], "bearer") || strings.TrimSpace(parts[1]) == "" {
+			http.Error(w, "Unauthorized: Bearer token required", http.StatusUnauthorized)
+			return
+		}
+
+		if viaDeviceKey, _ := r.Context().Value(apiAuthViaDeviceKey).(bool); viaDeviceKey {
+			http.Error(w, "Forbidden: user API key required", http.StatusForbidden)
+			return
+		}
+
+		next(w, r)
+	}
 }
 
 // customAppsAllowed reports whether user may upload apps or configure a custom

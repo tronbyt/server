@@ -1,14 +1,18 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
+	"mime"
 	"net/http"
+	"net/url"
 	"path"
 	"path/filepath"
 	"reflect"
@@ -20,6 +24,7 @@ import (
 	"tronbyt-server/internal/chunker"
 	"tronbyt-server/internal/data"
 
+	"golang.org/x/mod/semver"
 	"gorm.io/gorm"
 )
 
@@ -70,7 +75,35 @@ type DevicePayload struct {
 	Interstitial Interstitial    `json:"interstitial"`
 	LastSeen     *string         `json:"lastSeen"`
 	Info         DeviceInfo      `json:"info"`
+	Firmware     *FirmwareStatus `json:"firmware,omitempty"`
 	AutoDim      bool            `json:"autoDim"`
+}
+
+// FirmwareStatus represents server-computed firmware update metadata for a device.
+type FirmwareStatus struct {
+	OTASupported        bool   `json:"otaSupported"`
+	InstalledVersion    string `json:"installedVersion,omitempty"`
+	LatestVersion       string `json:"latestVersion,omitempty"`
+	UpdateAvailable     bool   `json:"updateAvailable"`
+	LatestBetaVersion   string `json:"latestBetaVersion,omitempty"`
+	BetaUpdateAvailable bool   `json:"betaUpdateAvailable"`
+	BetaReleaseURL      string `json:"betaReleaseUrl,omitempty"`
+	PendingUpdate       bool   `json:"pendingUpdate"`
+	ReleaseURL          string `json:"releaseUrl,omitempty"`
+}
+
+// FirmwareReleaseNotesPayload represents cached firmware release notes returned by the API.
+type FirmwareReleaseNotesPayload struct {
+	Version string `json:"version"`
+	Name    string `json:"name,omitempty"`
+	Body    string `json:"body,omitempty"`
+	URL     string `json:"url,omitempty"`
+}
+
+// TriggerOTARequest represents the optional JSON body for POST /v0/devices/{id}/ota.
+type TriggerOTARequest struct {
+	Version string `json:"version"`
+	Force   bool   `json:"force"`
 }
 
 // NightMode represents night mode settings in the API payload.
@@ -232,6 +265,26 @@ func (s *Server) toDevicePayload(d *data.Device) DevicePayload {
 		dimModeOverrideUntil = &formatted
 	}
 
+	var firmwareStatus *FirmwareStatus
+	if d.Type.SupportsFirmware() || d.Type.IsRaspberryPi() {
+		installed := installedFirmwareVersion(d)
+		latest := s.latestStableAPIFirmwareVersionForDevice(d)
+		updateAvailable := installed != "" && latest != "" && semver.Compare(latest, installed) > 0
+		latestBeta := s.latestBetaAPIFirmwareVersionForDevice(d, latest)
+		betaUpdateAvailable := installed != "" && latestBeta != "" && semver.Compare(latestBeta, installed) > 0
+		firmwareStatus = &FirmwareStatus{
+			OTASupported:        d.OTACapable(),
+			InstalledVersion:    installed,
+			LatestVersion:       latest,
+			UpdateAvailable:     updateAvailable,
+			LatestBetaVersion:   latestBeta,
+			BetaUpdateAvailable: betaUpdateAvailable,
+			BetaReleaseURL:      s.firmwareReleaseURLForDevice(d, latestBeta),
+			PendingUpdate:       d.PendingUpdateURL != "",
+			ReleaseURL:          s.firmwareReleaseURLForDevice(d, latest),
+		}
+	}
+
 	return DevicePayload{
 		ID:          d.ID,
 		Type:        d.Type,
@@ -273,6 +326,7 @@ func (s *Server) toDevicePayload(d *data.Device) DevicePayload {
 		},
 		LastSeen: lastSeen,
 		Info:     info,
+		Firmware: firmwareStatus,
 		AutoDim:  d.NightModeEnabled,
 	}
 }
@@ -1689,11 +1743,200 @@ func (s *Server) handleTriggerSoundAPI(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// handleFirmwareReleaseNotesAPI returns locally cached firmware release notes for a device.
+func (s *Server) handleFirmwareReleaseNotesAPI(w http.ResponseWriter, r *http.Request) {
+	device := GetDevice(r)
+
+	version := r.URL.Query().Get("version")
+	if version == "" {
+		version = s.latestStableAPIFirmwareVersionForDevice(device)
+		if version == "" {
+			http.Error(w, "No firmware release available for this device", http.StatusNotFound)
+			return
+		}
+	} else if !validAPIFirmwareVersion(version) {
+		http.Error(w, "Invalid firmware version", http.StatusBadRequest)
+		return
+	}
+
+	if _, ok := s.deviceHasFirmwareBinary(device, version); !ok {
+		http.Error(w, "Firmware version not found for this device", http.StatusNotFound)
+		return
+	}
+
+	info := s.readCachedFirmwareReleaseInfoForDevice(device, version)
+	if info == nil {
+		http.Error(w, "Release notes not cached for this version", http.StatusNotFound)
+		return
+	}
+
+	resp := FirmwareReleaseNotesPayload{
+		Version: version,
+		Name:    info.Name,
+		Body:    truncateUTF8(info.Body, maxAPIReleaseNotesBodyBytes),
+		URL:     safeHTTPSURL(info.HTMLURL),
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(resp); err != nil {
+		slog.Error("Failed to encode firmware release notes JSON", "error", err)
+	}
+}
+
+// handleTriggerOTAAPI queues a server-cached official firmware OTA update for a device.
+func (s *Server) handleTriggerOTAAPI(w http.ResponseWriter, r *http.Request) {
+	user := GetUser(r)
+	device := GetDevice(r)
+
+	var req TriggerOTARequest
+	if ct := r.Header.Get("Content-Type"); ct != "" {
+		mediaType, _, err := mime.ParseMediaType(ct)
+		if err != nil || mediaType != "application/json" {
+			http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
+			return
+		}
+	}
+
+	if r.Body != nil {
+		r.Body = http.MaxBytesReader(w, r.Body, 4096)
+		rawBody, err := io.ReadAll(r.Body)
+		if err != nil {
+			if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+				http.Error(w, "Request body too large", http.StatusRequestEntityTooLarge)
+				return
+			}
+			http.Error(w, "Failed to read request body", http.StatusBadRequest)
+			return
+		}
+
+		if len(bytes.TrimSpace(rawBody)) > 0 {
+			if r.Header.Get("Content-Type") == "" {
+				http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
+				return
+			}
+			dec := json.NewDecoder(bytes.NewReader(rawBody))
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(&req); err != nil {
+				http.Error(w, "Invalid JSON", http.StatusBadRequest)
+				return
+			}
+			if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+				http.Error(w, "Invalid JSON", http.StatusBadRequest)
+				return
+			}
+		}
+	}
+
+	if !device.OTACapable() {
+		slog.Warn("Rejected API OTA request: device not OTA-capable",
+			"username", user.Username, "device", device.ID, "remote_addr", r.RemoteAddr)
+		http.Error(w, "Device does not support OTA updates", http.StatusUnprocessableEntity)
+		return
+	}
+
+	version := strings.TrimSpace(req.Version)
+	if version == "" {
+		version = s.latestStableAPIFirmwareVersionForDevice(device)
+		if version == "" {
+			http.Error(w, "No firmware available for this device", http.StatusNotFound)
+			return
+		}
+	} else if !validAPIFirmwareVersion(version) {
+		slog.Warn("Rejected API OTA request: invalid version",
+			"username", user.Username, "device", device.ID, "target_version", version, "remote_addr", r.RemoteAddr)
+		http.Error(w, "Invalid firmware version", http.StatusBadRequest)
+		return
+	}
+
+	binName, ok := s.deviceHasFirmwareBinary(device, version)
+	if !ok {
+		slog.Warn("Rejected API OTA request: binary not available",
+			"username", user.Username, "device", device.ID, "target_version", version, "remote_addr", r.RemoteAddr)
+		http.Error(w, "Firmware binary not available for this device", http.StatusNotFound)
+		return
+	}
+
+	installed := installedFirmwareVersion(device)
+	if !req.Force && installed != "" && semver.Compare(version, installed) <= 0 {
+		slog.Info("Rejected API OTA request: version not newer than installed",
+			"username", user.Username, "device", device.ID,
+			"installed_version", installed, "target_version", version, "remote_addr", r.RemoteAddr)
+		http.Error(w, "Target firmware version is not newer than installed version; pass force=true to override", http.StatusConflict)
+		return
+	}
+
+	baseURL, ok := deviceTrustedOTABaseURL(device)
+	if !ok {
+		slog.Warn("Rejected API OTA request: device has no trusted base URL",
+			"username", user.Username, "device", device.ID, "remote_addr", r.RemoteAddr)
+		http.Error(w, "Device has no reachable server URL configured for OTA", http.StatusUnprocessableEntity)
+		return
+	}
+
+	urlPath := fmt.Sprintf("/static/firmware/releases/%s/%s", url.PathEscape(version), url.PathEscape(binName))
+	updateURL := baseURL + urlPath
+
+	if device.PendingUpdateURL != "" {
+		slog.Info("Rejected API OTA request: update already pending",
+			"username", user.Username, "device", device.ID, "remote_addr", r.RemoteAddr)
+		http.Error(w, "An OTA update is already pending for this device", http.StatusConflict)
+		return
+	}
+
+	reservedAt := time.Now()
+	prev, hadPrev, retryAfter := s.reserveOTAAPICooldown(device.ID, reservedAt)
+	if retryAfter > 0 {
+		secs := max(1, int(retryAfter.Seconds()))
+		w.Header().Set("Retry-After", strconv.Itoa(secs))
+		slog.Warn("Rejected API OTA request: cooldown active",
+			"username", user.Username, "device", device.ID, "retry_after_sec", secs, "remote_addr", r.RemoteAddr)
+		http.Error(w, "OTA update recently triggered for this device; please wait before retrying", http.StatusTooManyRequests)
+		return
+	}
+
+	alreadyPending, err := s.stagePendingOTA(r.Context(), device, updateURL)
+	if err != nil {
+		s.rollbackOTAAPICooldown(device.ID, reservedAt, prev, hadPrev)
+		slog.Error("Failed to stage API OTA update", "device", device.ID, "error", err)
+		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+		return
+	}
+	if alreadyPending {
+		s.rollbackOTAAPICooldown(device.ID, reservedAt, prev, hadPrev)
+		slog.Info("Rejected API OTA request: update already pending",
+			"username", user.Username, "device", device.ID, "remote_addr", r.RemoteAddr)
+		http.Error(w, "An OTA update is already pending for this device", http.StatusConflict)
+		return
+	}
+
+	slog.Info("OTA update triggered via API",
+		"username", user.Username,
+		"device", device.ID,
+		"installed_version", installed,
+		"target_version", version,
+		"force", req.Force,
+		"remote_addr", r.RemoteAddr,
+	)
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusAccepted)
+	if err := json.NewEncoder(w).Encode(map[string]string{
+		"status":  "queued",
+		"device":  device.ID,
+		"version": version,
+	}); err != nil {
+		slog.Error("Failed to encode OTA trigger response", "error", err)
+	}
+}
+
 // SetupAPIRoutes registers all v0 REST API endpoints on the server router.
 func (s *Server) SetupAPIRoutes() {
 	// API v0 Group - authenticated with Middleware
+	otaCSRF := http.NewCrossOriginProtection()
 	s.Router.Handle("GET /v0/devices", s.APIAuthMiddleware(http.HandlerFunc(s.handleListDevices)))
 	s.Router.Handle("GET /v0/devices/{id}", s.APIAuthMiddleware(s.RequireDevice(s.handleGetDevice)))
+	s.Router.Handle("GET /v0/devices/{id}/firmware/release_notes", s.APIAuthMiddleware(s.RequireDevice(s.handleFirmwareReleaseNotesAPI)))
+	s.Router.Handle("POST /v0/devices/{id}/ota", otaCSRF.Handler(s.APIAuthMiddleware(s.RequireUserAPIKeyHeader(s.RequireDevice(s.handleTriggerOTAAPI)))))
 	s.Router.Handle("POST /v0/devices/{id}/sound", s.APIAuthMiddleware(s.RequireDevice(s.handleTriggerSoundAPI)))
 	s.Router.Handle("POST /v0/devices/{id}/push", s.APIAuthMiddleware(s.RequireDevice(s.handlePushImage)))
 	s.Router.Handle("POST /v0/devices/{id}/push_app", s.APIAuthMiddleware(s.RequireDevice(s.handlePushApp)))

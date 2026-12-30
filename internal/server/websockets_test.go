@@ -356,3 +356,291 @@ func TestWebsockets_OTAImmediateDeliveryClearsPending(t *testing.T) {
 		assert.Empty(c, updated.PendingUpdateURL, "pending URL must be cleared after live delivery so a reboot does not update twice")
 	}, 2*time.Second, 50*time.Millisecond)
 }
+
+// Even if the broadcaster drops the live DeviceCommandMessage (e.g. subscriber
+// buffer full), the active WebSocket loop must reconcile PendingUpdateURL from
+// the database on its next reload and deliver it without requiring a reconnect.
+func TestWebsockets_PendingOTADeliveredAfterDroppedNotification(t *testing.T) {
+	s := newTestServerAPI(t)
+
+	ts := httptest.NewServer(s)
+	defer ts.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/testdevice/ws"
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+
+	// Wait until the write loop is active and streaming (past initial connect).
+	for {
+		msgType, _, err := conn.ReadMessage()
+		require.NoError(t, err)
+		if msgType == websocket.BinaryMessage {
+			break
+		}
+	}
+
+	// Stage pending_update_url directly in DB without delivering a DeviceCommandMessage,
+	// simulating Broadcaster.Notify dropping the command due to a full subscriber buffer,
+	// then send a generic notification as if an earlier buffered message drained.
+	expectedURL := "http://192.168.1.10:8000/static/firmware/releases/v1.7.5/tidbyt-gen1.bin"
+	require.NoError(t, s.DB.Model(&data.Device{}).Where("id = ?", "testdevice").Update("pending_update_url", expectedURL).Error)
+	s.Broadcaster.Notify("testdevice", nil)
+
+	var otaURL string
+	for otaURL == "" {
+		msgType, payload, err := conn.ReadMessage()
+		require.NoError(t, err)
+		if msgType == websocket.TextMessage {
+			var cmd struct {
+				OTAURL string `json:"ota_url"`
+			}
+			if err := json.Unmarshal(payload, &cmd); err == nil && cmd.OTAURL != "" {
+				otaURL = cmd.OTAURL
+			}
+		}
+	}
+	assert.Equal(t, expectedURL, otaURL)
+
+	assert.EventuallyWithT(t, func(c *assert.CollectT) {
+		var updated data.Device
+		if !assert.NoError(c, s.DB.First(&updated, "id = ?", "testdevice").Error) {
+			return
+		}
+		assert.Empty(c, updated.PendingUpdateURL)
+	}, 2*time.Second, 50*time.Millisecond)
+}
+
+// Queuing a generic notification ahead of a staged OTA command must still
+// deliver exactly one ota_url message over the live WebSocket (no duplicate).
+func TestWebsockets_QueuedNotificationBeforeOTADeliversOnce(t *testing.T) {
+	s := newTestServerAPI(t)
+
+	ts := httptest.NewServer(s)
+	defer ts.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/testdevice/ws"
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+
+	for {
+		msgType, _, err := conn.ReadMessage()
+		require.NoError(t, err)
+		if msgType == websocket.BinaryMessage {
+			break
+		}
+	}
+
+	expectedURL := "http://192.168.1.10:8000/static/firmware/releases/v1.7.5/tidbyt-gen1.bin"
+
+	// Persist pending_update_url BEFORE queuing any notifications so the first generic
+	// notification is guaranteed to see the staged URL on reload and deliver it via
+	// reconciliation, followed by the queued OTA DeviceCommandMessage.
+	require.NoError(t, s.DB.Model(&data.Device{}).Where("id = ?", "testdevice").Update("pending_update_url", expectedURL).Error)
+	otaPayload, err := json.Marshal(map[string]string{"ota_url": expectedURL})
+	require.NoError(t, err)
+	sentinelPayload, err := json.Marshal(map[string]bool{"reboot": true})
+	require.NoError(t, err)
+
+	s.Broadcaster.Notify("testdevice", nil)
+	s.Broadcaster.Notify("testdevice", DeviceCommandMessage{Payload: otaPayload})
+	s.Broadcaster.Notify("testdevice", DeviceCommandMessage{Payload: sentinelPayload})
+
+	var otaURLs []string
+	sawSentinel := false
+	for !sawSentinel {
+		msgType, payload, err := conn.ReadMessage()
+		require.NoError(t, err)
+		if msgType != websocket.TextMessage {
+			continue
+		}
+		var cmd struct {
+			OTAURL string `json:"ota_url"`
+			Reboot bool   `json:"reboot"`
+		}
+		if err := json.Unmarshal(payload, &cmd); err == nil {
+			if cmd.OTAURL != "" {
+				otaURLs = append(otaURLs, cmd.OTAURL)
+			}
+			if cmd.Reboot {
+				sawSentinel = true
+			}
+		}
+	}
+
+	assert.Equal(t, []string{expectedURL}, otaURLs, "staged OTA must be delivered exactly once")
+}
+
+// If clearing pending_update_url in the DB fails after writing ota_url over a
+// live WebSocket, that connection must not resend the same URL on subsequent
+// reloads, must retry only the DB clear without closing the socket, and once
+// cleared must allow a later re-staging of the same URL to be delivered.
+func TestWebsockets_FailedOTAClearDoesNotResendAndRecovers(t *testing.T) {
+	s := newTestServerAPI(t)
+
+	ts := httptest.NewServer(s)
+	defer ts.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/testdevice/ws"
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+
+	for {
+		msgType, _, err := conn.ReadMessage()
+		require.NoError(t, err)
+		if msgType == websocket.BinaryMessage {
+			break
+		}
+	}
+
+	// Simulate transient DB failure specifically when clearing pending_update_url.
+	require.NoError(t, s.DB.Exec(`
+		CREATE TRIGGER fail_ota_clear
+		BEFORE UPDATE OF pending_update_url ON devices
+		WHEN NEW.pending_update_url = ''
+		BEGIN
+			SELECT RAISE(ABORT, 'simulated db clear failure');
+		END;
+	`).Error)
+
+	expectedURL := "http://192.168.1.10:8000/static/firmware/releases/v1.7.5/tidbyt-gen1.bin"
+	var device data.Device
+	require.NoError(t, s.DB.First(&device, "id = ?", "testdevice").Error)
+
+	alreadyPending, err := s.stagePendingOTA(context.Background(), &device, expectedURL)
+	require.NoError(t, err)
+	require.False(t, alreadyPending)
+
+	// Trigger an extra reload while clear is still failing, then a sentinel command.
+	s.Broadcaster.Notify("testdevice", nil)
+	sentinel1, err := json.Marshal(map[string]bool{"reboot": true})
+	require.NoError(t, err)
+	s.Broadcaster.Notify("testdevice", DeviceCommandMessage{Payload: sentinel1})
+
+	readUntilReboot := func() []string {
+		var urls []string
+		for {
+			msgType, payload, err := conn.ReadMessage()
+			require.NoError(t, err)
+			if msgType != websocket.TextMessage {
+				continue
+			}
+			var cmd struct {
+				OTAURL string `json:"ota_url"`
+				Reboot bool   `json:"reboot"`
+			}
+			if err := json.Unmarshal(payload, &cmd); err == nil {
+				if cmd.OTAURL != "" {
+					urls = append(urls, cmd.OTAURL)
+				}
+				if cmd.Reboot {
+					return urls
+				}
+			}
+		}
+	}
+
+	// Even though DB clear failed, ota_url must be written only once and the socket stays open.
+	assert.Equal(t, []string{expectedURL}, readUntilReboot())
+
+	var stored data.Device
+	require.NoError(t, s.DB.First(&stored, "id = ?", "testdevice").Error)
+	assert.Equal(t, expectedURL, stored.PendingUpdateURL)
+
+	// Restore DB clears; next reload must clear DB without resending ota_url.
+	require.NoError(t, s.DB.Exec(`DROP TRIGGER fail_ota_clear`).Error)
+	s.Broadcaster.Notify("testdevice", nil)
+	s.Broadcaster.Notify("testdevice", DeviceCommandMessage{Payload: sentinel1})
+	assert.Empty(t, readUntilReboot(), "recovery clear must not resend ota_url")
+
+	require.NoError(t, s.DB.First(&stored, "id = ?", "testdevice").Error)
+	assert.Empty(t, stored.PendingUpdateURL)
+
+	// Re-staging the same URL after successful clear must be delivered once.
+	alreadyPending, err = s.stagePendingOTA(context.Background(), &stored, expectedURL)
+	require.NoError(t, err)
+	require.False(t, alreadyPending)
+	s.Broadcaster.Notify("testdevice", DeviceCommandMessage{Payload: sentinel1})
+	assert.Equal(t, []string{expectedURL}, readUntilReboot())
+}
+
+// If storage replaces pending_update_url U with V between the WebSocket write of U
+// and the conditional DB clear, U must still be written only once on this connection
+// (reconciliation must not resend stale in-memory U).
+func TestWebsockets_ReplacedPendingURLBetweenWriteAndClearWritesOriginalOnce(t *testing.T) {
+	s := newTestServerAPI(t)
+
+	urlU := "http://192.168.1.10:8000/static/firmware/releases/v1.7.4/tidbyt-gen1.bin"
+	urlV := "http://192.168.1.10:8000/static/firmware/releases/v1.7.5/tidbyt-gen1.bin"
+
+	// Simulate in-memory device reloaded with U while storage was concurrently
+	// overwritten with V before clearPendingOTAIfMatching runs.
+	var device data.Device
+	require.NoError(t, s.DB.First(&device, "id = ?", "testdevice").Error)
+	device.PendingUpdateURL = urlU
+	require.NoError(t, s.DB.Model(&data.Device{}).Where("id = ?", "testdevice").Update("pending_update_url", urlV).Error)
+
+	// Call writeWSDeviceCommand with stale in-memory device.PendingUpdateURL == urlU
+	// (matching what wsWriteLoop has after reload + concurrent overwrite in DB to urlV),
+	// then run sendPendingOTAIfPresent on the same connection.
+	var tracker wsOTATracker
+	payloadU, err := json.Marshal(map[string]string{"ota_url": urlU})
+	require.NoError(t, err)
+
+	// Use a dedicated server/client WS pair to inspect exact frames written by writeWSDeviceCommand + sendPendingOTAIfPresent.
+	receivedCh := make(chan []string, 1)
+	wsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srvConn, err := s.Upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = srvConn.Close() }()
+
+		_ = s.writeWSDeviceCommand(r.Context(), srvConn, &device, payloadU, &tracker)
+		_ = s.sendPendingOTAIfPresent(r.Context(), srvConn, &device, &tracker)
+		_ = srvConn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
+	}))
+	defer wsSrv.Close()
+
+	clientConn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(wsSrv.URL, "http"), nil)
+	require.NoError(t, err)
+	defer func() { _ = clientConn.Close() }()
+	require.NoError(t, clientConn.SetReadDeadline(time.Now().Add(5*time.Second)))
+
+	go func() {
+		var urls []string
+		for {
+			msgType, payload, err := clientConn.ReadMessage()
+			if err != nil {
+				receivedCh <- urls
+				return
+			}
+			if msgType == websocket.TextMessage {
+				var cmd struct {
+					OTAURL string `json:"ota_url"`
+				}
+				if err := json.Unmarshal(payload, &cmd); err == nil && cmd.OTAURL != "" {
+					urls = append(urls, cmd.OTAURL)
+				}
+			}
+		}
+	}()
+
+	got := <-receivedCh
+	uCount := 0
+	for _, u := range got {
+		if u == urlU {
+			uCount++
+		}
+	}
+	assert.Equal(t, 1, uCount, "original URL U must be written exactly once, got: %v", got)
+	assert.Equal(t, []string{urlU, urlV}, got, "should deliver U once and then V once")
+}

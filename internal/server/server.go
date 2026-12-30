@@ -118,6 +118,12 @@ type Server struct {
 	// otaHostLookup resolves a host name for OTA base URL matching; nil uses DNS.
 	otaHostLookup func(ctx context.Context, host string) ([]net.IP, error)
 
+	// otaAPICooldownMu guards otaAPILastTriggered (device ID -> last accepted API OTA timestamp).
+	otaAPICooldownMu    sync.Mutex
+	otaAPILastTriggered map[string]time.Time
+	// otaAPICooldown overrides the minimum interval between accepted API OTA triggers per device (tests).
+	otaAPICooldown time.Duration
+
 	// schemaLoader, when set, replaces renderer.GetSchema (used by tests).
 	schemaLoader func(ctx context.Context, root *os.Root, path string, width, height int, output2x bool, hostInfo host.Info) ([]byte, error)
 
