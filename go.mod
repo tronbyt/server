@@ -1,6 +1,6 @@
 module tronbyt-server
 
-go 1.27.1
+go 1.27.5
 
 require (
 	github.com/caarlos0/env/v11 v11.4.2
@@ -23,7 +23,7 @@ require (
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.1.0
 	github.com/stretchr/testify v1.12.1
-	github.com/sumup/aaguids-go v0.0.0-20251118110537-5a71322266f2
+	github.com/sumup/aaguids-go v0.0.0-20261204142714-7c3505df9122
 	github.com/tronbyt/go-libwebp v0.0.0-20251221160926-0c04b4a7738a
 	github.com/tronbyt/pixlet v0.56.0
 	golang.org/x/crypto v0.62.0
@@ -33,7 +33,7 @@ require (
 	golang.org/x/sync v0.25.0
 	golang.org/x/text v0.45.0
 	gopkg.in/yaml.v3 v3.0.1
-	gorm.io/driver/mysql v1.6.0
+	gorm.io/driver/mysql v1.6.1
 	gorm.io/driver/postgres v1.6.3
 	gorm.io/driver/sqlite v1.6.0
 	gorm.io/gorm v1.31.2
@@ -46,8 +46,8 @@ require (
 	github.com/Microsoft/go-winio v0.6.4 // indirect
 	github.com/ProtonMail/go-crypto v1.5.2 // indirect
 	github.com/PuerkitoBio/goquery v1.12.0 // indirect
-	github.com/air-verse/air v1.68.0 // indirect
-	github.com/andybalholm/brotli v1.2.7 // indirect
+	github.com/air-verse/air v1.69.0 // indirect
+	github.com/andybalholm/brotli v1.3.0 // indirect
 	github.com/andybalholm/cascadia v1.3.4 // indirect
 	github.com/antchfx/xmlquery v1.5.1 // indirect
 	github.com/antchfx/xpath v1.3.6 // indirect
