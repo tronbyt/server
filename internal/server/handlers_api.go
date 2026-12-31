@@ -952,14 +952,14 @@ func (s *Server) savePushedImage(deviceID, installID, coalesceID string, imgData
 	// pushes are already bounded). Runs in a background goroutine to avoid
 	// blocking the HTTP response.
 	if installID == "" && coalesceID == "" {
-		go func() {
+		s.backgroundRenders.Go(func() {
 			cutoff := time.Now().UnixNano() - 24*int64(time.Hour)
 			s.removeEphemeralPushes(deviceID, func(inner string) bool {
 				// Anonymous pushes are __{nanos}.webp; coalesced ones have an underscore, so they don't parse.
 				ts, err := strconv.ParseInt(inner, 10, 64)
 				return err == nil && ts < cutoff
 			})
-		}()
+		})
 	}
 
 	return nil
