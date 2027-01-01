@@ -79,6 +79,47 @@ def main(config):
 	assert.Less(t, rows[0].Order, rows[1].Order)
 }
 
+func TestAPICreateInstallationThenConfigure(t *testing.T) {
+	s := newTestServerAPI(t)
+	dir := filepath.Join(s.DataDir, "users", "testuser", "apps", "color")
+	require.NoError(t, os.MkdirAll(dir, 0755))
+	const star = `
+load("render.star", "render")
+def main(config):
+    color = config.get("color")
+    if not color:
+        fail("missing color")
+    return render.Root(child=render.Box(width=64, height=32, color=color))
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "color.star"), []byte(star), 0644))
+
+	create := newAPIRequest(http.MethodPost, installationsURL, "test_api_key",
+		[]byte(`{"appID":"color","source":"custom","renderIntervalMin":60}`))
+	created := httptest.NewRecorder()
+	s.Router.ServeHTTP(created, create)
+	require.Equal(t, http.StatusCreated, created.Code, created.Body.String())
+	var app AppPayload
+	require.NoError(t, json.Unmarshal(created.Body.Bytes(), &app))
+	require.True(t, app.IsInactive)
+	require.Positive(t, app.LastRenderAt)
+
+	patch := newAPIRequest(http.MethodPatch, created.Header().Get("Location"), "test_api_key",
+		[]byte(`{"config":{"color":"#00ff00"}}`))
+	updated := httptest.NewRecorder()
+	s.Router.ServeHTTP(updated, patch)
+	require.Equal(t, http.StatusOK, updated.Code, updated.Body.String())
+
+	// The first rotation after PATCH must retry the render without waiting an hour.
+	device, err := s.reloadDevice("testdevice")
+	require.NoError(t, err)
+	next, _, err := s.determineNextApp(t.Context(), device, &data.User{Username: device.Username})
+	require.NoError(t, err)
+	require.NotNil(t, next, "rotation skipped the configured installation")
+	assert.Equal(t, app.ID, next.Iname)
+	assert.Equal(t, 60, next.UInterval)
+	assert.NotNil(t, next.LastSuccessfulRender)
+}
+
 func TestAPICreateInstallationRejections(t *testing.T) {
 	s := newTestServerAPI(t)
 	for _, dir := range []string{"users/testuser/apps", "users/testuser/repo/apps", "users/admin/apps"} {

@@ -439,7 +439,7 @@ alone.
 | `showFullAnimation` | `"true"` / `"false"`, or `"auto"` to inherit. Lets an animation run past the app's display time. |
 | `notificationSound` | Sound name (`"chime"`, `"ding"`, `"bell"`, `"pop"`, `"alert"`), custom uploaded sound filename, full URL (`"http(s)://..."`), piezo tone string, or `""` / `null` to disable. |
 | `notificationSoundTrigger` | `"every_display"` (play every time app is shown in display rotation) or `"on_change"` (play only when rendered WebP image hash changes). Defaults to `"every_display"`. |
-| `config` | Replaces the app's whole config map — there is no per-key merge, so send the full object. **Write-only:** it is never returned by GET or in this response. |
+| `config` | Replaces the app's whole config map — there is no per-key merge, so send the full object. A config change lets a regular app render on its next turn, even if its render interval has not elapsed. **Write-only:** it is never returned by GET or in this response. |
 
 **Response:** Updated installation object, in the same shape `GET` returns.
 

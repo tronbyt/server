@@ -1395,6 +1395,11 @@ func (s *Server) handlePatchInstallation(w http.ResponseWriter, r *http.Request)
 	}
 
 	if update.Config != nil {
+		// The first render may have failed while waiting for configuration.
+		// Let rotation retry with the new settings on the app's next turn.
+		if !app.Pushed && !isConfigEqual(*update.Config, app.Config) {
+			app.LastRender = time.Time{}
+		}
 		app.Config = *update.Config
 	}
 
