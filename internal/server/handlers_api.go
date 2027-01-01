@@ -1395,6 +1395,11 @@ func (s *Server) handlePatchInstallation(w http.ResponseWriter, r *http.Request)
 	}
 
 	if update.Config != nil {
+		// The first render may have failed while waiting for configuration.
+		// Let rotation retry with the new settings on the app's next turn.
+		if !app.Pushed && !isConfigEqual(*update.Config, app.Config) {
+			app.LastRender = time.Time{}
+		}
 		app.Config = *update.Config
 	}
 
@@ -1942,6 +1947,7 @@ func (s *Server) SetupAPIRoutes() {
 	s.Router.Handle("POST /v0/devices/{id}/push_app", s.APIAuthMiddleware(s.RequireDevice(s.handlePushApp)))
 	s.Router.Handle("POST /v0/devices/{id}/update_firmware_settings", s.APIAuthMiddleware(s.RequireDevice(s.handleUpdateFirmwareSettingsAPI)))
 	s.Router.Handle("POST /v0/devices/{id}/reboot", s.APIAuthMiddleware(s.RequireDevice(s.handleRebootDeviceAPI)))
+	s.Router.Handle("POST /v0/devices/{id}/installations", http.NewCrossOriginProtection().Handler(s.APIAuthMiddleware(s.RequireUserAPIKeyHeader(s.RequireDevice(s.handleCreateInstallation)))))
 	s.Router.Handle("GET /v0/devices/{id}/installations", s.APIAuthMiddleware(s.RequireDevice(s.handleListInstallations)))
 	s.Router.Handle("GET /v0/devices/{id}/installations/{iname}", s.APIAuthMiddleware(s.RequireDevice(s.handleGetInstallation)))
 	s.Router.Handle("PATCH /v0/devices/{id}", s.APIAuthMiddleware(s.RequireDevice(s.handlePatchDevice)))

@@ -68,6 +68,8 @@ type Server struct {
 	metrics           *appMetrics
 	OIDCProvider      *OIDCProvider
 
+	installationMu sync.Mutex // serializes numeric ID allocation and playlist insertion
+
 	systemAppsCache                      []apps.AppMetadata
 	systemAppsCacheMutex                 sync.RWMutex
 	systemAppsCommit                     string    // HEAD of the system apps repo; guarded by systemAppsCacheMutex

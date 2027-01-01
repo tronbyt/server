@@ -315,6 +315,33 @@ Based on the device's audio capability (`piezo` or `full`):
 
 ## Installations (Apps)
 
+### Create Installation
+
+```
+POST /v0/devices/{id}/installations
+```
+
+Add a catalog app to the rotation. Requires the device owner's **User API key** in the `Authorization: Bearer` header.
+
+```json
+{
+  "appID": "clock",
+  "source": "system",
+  "renderIntervalMin": 5,
+  "displayTimeSec": 15
+}
+```
+
+`appID` is the catalog ID, not a file path. `source` defaults to `system`. Use `custom` for your uploads and custom Git repository. The server applies `BLOCK_CUSTOM_APPS` to custom installations.
+
+Omit `renderIntervalMin` to use the catalog recommendation, or set it to `0` to render on every rotation. `displayTimeSec` defaults to `0` (use the device interval). Both values must be non-negative integers up to 365 days.
+
+**Response:** `201 Created` with the installation object and its URL in `Location`. Each POST adds a separate enabled installation. The server attempts the first render immediately. If the app needs configuration, use the returned `id` to [update the installation](#update-installation).
+
+An unknown app or device returns `404`. Broken apps, incompatible system apps or ambiguous matches (e.g. the same ID in uploads and a custom repository) return `409`.
+
+---
+
 ### List Installations
 
 ```
@@ -412,7 +439,7 @@ alone.
 | `showFullAnimation` | `"true"` / `"false"`, or `"auto"` to inherit. Lets an animation run past the app's display time. |
 | `notificationSound` | Sound name (`"chime"`, `"ding"`, `"bell"`, `"pop"`, `"alert"`), custom uploaded sound filename, full URL (`"http(s)://..."`), piezo tone string, or `""` / `null` to disable. |
 | `notificationSoundTrigger` | `"every_display"` (play every time app is shown in display rotation) or `"on_change"` (play only when rendered WebP image hash changes). Defaults to `"every_display"`. |
-| `config` | Replaces the app's whole config map — there is no per-key merge, so send the full object. **Write-only:** it is never returned by GET or in this response. |
+| `config` | Replaces the app's whole config map — there is no per-key merge, so send the full object. A config change lets a regular app render on its next turn, even if its render interval has not elapsed. **Write-only:** it is never returned by GET or in this response. |
 
 **Response:** Updated installation object, in the same shape `GET` returns.
 

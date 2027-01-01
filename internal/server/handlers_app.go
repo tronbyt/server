@@ -476,6 +476,36 @@ func (s *Server) handleCommunityAppInstallPost(w http.ResponseWriter, r *http.Re
 	s.addAppToDevice(w, r, user, device, app.ID, app.Path, "", uinterval, 0)
 }
 
+// insertInstallation assigns an installation ID and applies the user's
+// placement preference in the same transaction as the insert.
+func (s *Server) insertInstallation(ctx context.Context, user *data.User, app *data.App) error {
+	s.installationMu.Lock()
+	defer s.installationMu.Unlock()
+
+	return s.DB.Transaction(func(tx *gorm.DB) error {
+		iname, err := generateUniqueIname(tx, app.DeviceID)
+		if err != nil {
+			return err
+		}
+		app.Iname = iname
+		if user.AddAppsToTop {
+			if _, err := gorm.G[data.App](tx).
+				Where("device_id = ?", app.DeviceID).
+				Update(ctx, "order", gorm.Expr("? + 1", clause.Column{Name: "order"})); err != nil {
+				return err
+			}
+			app.Order = 0
+		} else {
+			maxOrder, err := getMaxAppOrder(tx, app.DeviceID)
+			if err != nil {
+				return err
+			}
+			app.Order = maxOrder + 1
+		}
+		return gorm.G[data.App](tx).Create(ctx, app)
+	})
+}
+
 func (s *Server) addAppToDevice(w http.ResponseWriter, r *http.Request, user *data.User, device *data.Device, appName, appPath, notes string, uinterval, displayTime int) {
 	var src *appSource
 	if !s.isExternalAppPath(appPath) {
@@ -487,13 +517,6 @@ func (s *Server) addAppToDevice(w http.ResponseWriter, r *http.Request, user *da
 			return
 		}
 		defer func() { _ = src.Close() }()
-	}
-
-	iname, err := generateUniqueIname(s.DB, device.ID)
-	if err != nil {
-		slog.Error("Failed to generate unique iname", "error", err)
-		http.Error(w, "Could not generate unique iname", http.StatusInternalServerError)
-		return
 	}
 
 	if s.isExternalAppPath(appPath) {
@@ -513,7 +536,6 @@ func (s *Server) addAppToDevice(w http.ResponseWriter, r *http.Request, user *da
 
 	newApp := data.App{
 		DeviceID:    device.ID,
-		Iname:       iname,
 		Name:        appName,
 		UInterval:   uinterval,
 		DisplayTime: displayTime,
@@ -522,29 +544,7 @@ func (s *Server) addAppToDevice(w http.ResponseWriter, r *http.Request, user *da
 		Path:        &appPath,
 	}
 
-	err = s.DB.Transaction(func(tx *gorm.DB) error {
-		if user.AddAppsToTop {
-			if _, err := gorm.G[data.App](tx).
-				Where("device_id = ?", device.ID).
-				Update(r.Context(), "order", gorm.Expr("? + 1", clause.Column{Name: "order"})); err != nil {
-				return err
-			}
-			newApp.Order = 0
-		} else {
-			maxOrder, err := getMaxAppOrder(tx, device.ID)
-			if err != nil {
-				return err
-			}
-			newApp.Order = maxOrder + 1
-		}
-
-		if err := gorm.G[data.App](tx).Create(r.Context(), &newApp); err != nil {
-			return err
-		}
-		return nil
-	})
-
-	if err != nil {
+	if err := s.insertInstallation(r.Context(), user, &newApp); err != nil {
 		slog.Error("Failed to save app", "error", err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
