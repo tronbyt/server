@@ -149,7 +149,7 @@ func (s *Server) customAppsAllowed(user *data.User) bool {
 }
 
 // RequireCustomAppsAllowed rejects requests from users who may not use custom
-// apps (see customAppsAllowed). It must run after RequireLogin.
+// apps (see customAppsAllowed). It must run after RequireLogin or APIAuthMiddleware.
 func (s *Server) RequireCustomAppsAllowed(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !s.customAppsAllowed(GetUser(r)) {

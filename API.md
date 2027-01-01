@@ -18,6 +18,40 @@ User API keys grant access to all devices owned by the user; per-device API keys
 
 ---
 
+## Custom Apps
+
+### Upload or Replace a Starlark App
+
+```
+PUT /v0/apps/{appID}
+Authorization: Bearer <user-api-key>
+Content-Type: text/plain; charset=utf-8
+```
+
+Send the raw contents of one UTF-8 `.star` file (up to 1 MiB). Use 1–128 ASCII letters, digits, underscores or hyphens for `appID`. Omit the `.star` extension.
+
+```bash
+curl -X PUT "http://<server>:8000/v0/apps/clock" \
+  -H "Authorization: Bearer $USER_API_KEY" \
+  -H "Content-Type: text/plain; charset=utf-8" \
+  --data-binary @clock.star
+```
+
+The server checks Starlark syntax and saves the source in your custom apps. Uploading does not run the app or install it on a device. Repeating the request atomically replaces the source used by existing installations on their next render.
+
+An existing upload must contain only `{appID}.star`. If the web UI generated a `{appID}.webp` preview, the API returns `409 Conflict` and leaves both files unchanged. Avoid uploading the same app through the web UI and API concurrently.
+
+**Responses:**
+- `201 Created` or `200 OK` (replacement) — `{"appID":"clock","source":"custom"}`
+- `400 Bad Request` — Invalid app ID, empty source, invalid UTF-8 or invalid Starlark syntax
+- `401 Unauthorized` — Missing or invalid Bearer token, or `?key=` supplied
+- `403 Forbidden` — Device API key, cross-site browser request, or custom apps blocked for this user
+- `409 Conflict` — The existing upload has a different filename or additional files
+- `413 Request Entity Too Large` — Source exceeds 1 MiB
+- `415 Unsupported Media Type` — Missing or invalid `Content-Type`, or a charset other than UTF-8
+
+---
+
 ## Devices
 
 ### List Devices
