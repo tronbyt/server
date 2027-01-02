@@ -33,11 +33,23 @@ func TestAPIUploadApp(t *testing.T) {
 		assert.Equal(t, body, string(got))
 	}
 
-	upload("def main(config):\n    return []\n", http.StatusCreated)
+	upload("load(\"render.star\", \"render\")\ndef main(config):\n    return render.Root(child=render.Text(\"Hi\"))\n", http.StatusCreated)
 	list := apps.ListUserApps(s.DataDir, "testuser")
 	require.Len(t, list, 1)
 	assert.Equal(t, "clock", list[0].ID)
 	assert.Equal(t, path, list[0].Path)
+
+	// Pixlet writes compiled modules beside the source on the first render.
+	root, err := s.openUserAppsRoot("testuser")
+	require.NoError(t, err)
+	defer func() { _ = root.Close() }()
+	image, _, err := s.renderUploadedApp(t.Context(), nil, root, "clock/clock.star")
+	require.NoError(t, err)
+	require.NotEmpty(t, image)
+	cache := filepath.Join(filepath.Dir(filename), ".starcache")
+	require.DirExists(t, cache)
+	upload("def main(config):\n    return []\n", http.StatusOK)
+	require.DirExists(t, cache)
 
 	before, err := os.Stat(filename)
 	require.NoError(t, err)
@@ -171,6 +183,7 @@ func TestAPIUploadAppConflicts(t *testing.T) {
 
 	for id, files := range map[string][]string{
 		"other":   {"main.star"},
+		"cache":   {"cache.star", ".starcache"},
 		"bundle":  {"bundle.star", "helper.star"},
 		"image":   {"image.webp"},
 		"preview": {"preview.star", "preview.webp"},

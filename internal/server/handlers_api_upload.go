@@ -123,11 +123,17 @@ func (s *Server) storeAppSource(username, appID string, source []byte) (bool, er
 	if err != nil {
 		return false, err
 	}
+	created := true
 	for _, entry := range entries {
+		// Pixlet creates this directory when it compiles a single-file app.
+		if entry.Name() == ".starcache" && entry.IsDir() {
+			continue
+		}
 		if entry.Name() != name || !entry.Type().IsRegular() {
 			return false, errAppUploadConflict
 		}
+		created = false
 	}
 
-	return len(entries) == 0, root.Rename(tmp, path.Join(appID, name))
+	return created, root.Rename(tmp, path.Join(appID, name))
 }

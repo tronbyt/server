@@ -39,7 +39,7 @@ curl -X PUT "http://<server>:8000/v0/apps/clock" \
 
 The server checks Starlark syntax and saves the source in your custom apps. Uploading does not run the app or install it on a device. Repeating the request atomically replaces the source used by existing installations on their next render.
 
-An existing upload must contain only `{appID}.star`. If the web UI generated a `{appID}.webp` preview, the API returns `409 Conflict` and leaves both files unchanged. Avoid uploading the same app through the web UI and API concurrently.
+An existing upload must contain only `{appID}.star` and, after rendering, Pixlet’s optional `.starcache` directory. If the web UI generated a `{appID}.webp` preview, the API returns `409 Conflict` and leaves both files unchanged. Avoid uploading the same app through the web UI and API concurrently.
 
 **Responses:**
 - `201 Created` or `200 OK` (replacement) — `{"appID":"clock","source":"custom"}`
