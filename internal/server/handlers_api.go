@@ -1932,11 +1932,12 @@ func (s *Server) handleTriggerOTAAPI(w http.ResponseWriter, r *http.Request) {
 // SetupAPIRoutes registers all v0 REST API endpoints on the server router.
 func (s *Server) SetupAPIRoutes() {
 	// API v0 Group - authenticated with Middleware
-	otaCSRF := http.NewCrossOriginProtection()
+	csrf := http.NewCrossOriginProtection()
+	s.Router.Handle("PUT /v0/apps/{appID}", csrf.Handler(s.APIAuthMiddleware(s.RequireUserAPIKeyHeader(s.RequireCustomAppsAllowed(s.handleUploadAppAPI)))))
 	s.Router.Handle("GET /v0/devices", s.APIAuthMiddleware(http.HandlerFunc(s.handleListDevices)))
 	s.Router.Handle("GET /v0/devices/{id}", s.APIAuthMiddleware(s.RequireDevice(s.handleGetDevice)))
 	s.Router.Handle("GET /v0/devices/{id}/firmware/release_notes", s.APIAuthMiddleware(s.RequireDevice(s.handleFirmwareReleaseNotesAPI)))
-	s.Router.Handle("POST /v0/devices/{id}/ota", otaCSRF.Handler(s.APIAuthMiddleware(s.RequireUserAPIKeyHeader(s.RequireDevice(s.handleTriggerOTAAPI)))))
+	s.Router.Handle("POST /v0/devices/{id}/ota", csrf.Handler(s.APIAuthMiddleware(s.RequireUserAPIKeyHeader(s.RequireDevice(s.handleTriggerOTAAPI)))))
 	s.Router.Handle("POST /v0/devices/{id}/sound", s.APIAuthMiddleware(s.RequireDevice(s.handleTriggerSoundAPI)))
 	s.Router.Handle("POST /v0/devices/{id}/push", s.APIAuthMiddleware(s.RequireDevice(s.handlePushImage)))
 	s.Router.Handle("POST /v0/devices/{id}/push_app", s.APIAuthMiddleware(s.RequireDevice(s.handlePushApp)))

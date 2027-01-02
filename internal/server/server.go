@@ -93,6 +93,9 @@ type Server struct {
 	inFlightRendersMu     sync.Mutex
 	thumbnailSingleFlight singleflight.Group
 
+	// appUploadMu serializes the existence check and rename for PUT /v0/apps/{appID}.
+	appUploadMu sync.Mutex
+
 	// activeDeviceWS tracks the stop signal for each device's live WebSocket write loop.
 	activeDeviceWS sync.Map // device ID -> *deviceWSStop
 
